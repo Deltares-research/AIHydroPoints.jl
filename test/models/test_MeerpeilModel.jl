@@ -146,3 +146,23 @@ end
     @test get_model_type(ms) === MeerpeilModel
     @test create_model(ms, Dict{String, TimeSeries}()) isa MeerpeilModel
 end
+
+@testset "MeerpeilModel write_outputs (no trainable parameters)" begin
+    input  = make_meerpeil_input()
+    target = make_meerpeil_target(input)
+    save_dir = joinpath(temp_dir, "meerpeil_write_outputs")
+    mkpath(save_dir)
+    m = MeerpeilModel(Dict{String, Any}("model_name" => "MeerpeilModel",
+                                        "model_dir" => save_dir,
+                                        "out_quantities" => ["surge"]))
+    train_model!(m, TrainingSettings(), input, target)
+
+    data = Dict{String, NamedTuple}("training" => (input=input, target=target))
+    all_settings = Dict{String, Any}("output_settings" => Dict{String, Any}(
+        "outputs" => [Dict{String, Any}("split" => "training", "write_stats" => true)]))
+    write_outputs(m, data, all_settings)
+
+    summary = toml_read(joinpath(save_dir, "summary.toml"))
+    @test summary["n_params"] == 0
+    @test summary["rmse_training"] ≈ 0 atol=1e-6
+end

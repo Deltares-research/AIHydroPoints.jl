@@ -662,7 +662,7 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
         summary["description"]    = get(run_info, "description", "")
         summary["model_name"]     = settings["model_name"]
         summary["out_quantities"] = settings["out_quantities"]
-        summary["n_params"]       = sum(length, Flux.trainables(get_flux_model(model)))
+        summary["n_params"]       = sum(length, Flux.trainables(get_flux_model(model)); init=0)
         if haskey(output_settings, "train_time_s")
             summary["train_time_s"] = output_settings["train_time_s"]
         end
