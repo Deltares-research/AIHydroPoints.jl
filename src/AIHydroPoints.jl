@@ -73,6 +73,12 @@ export DeepONetTideModel, TideModel
 include("models/ProductTideModel.jl")
 export ProductTideModel, ProductTideFlux, ProductInputLayer, ProductGatingLayer
 
+include("models/AbstractVolumeModel.jl")
+export AbstractVolumeModel
+
+include("models/MeerpeilModel.jl")
+export MeerpeilModel
+
 include("graph_network.jl")
 export get_adjacency, GraphNetwork, plot_graph
 
