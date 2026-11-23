@@ -16,6 +16,7 @@ const MODEL_REGISTRY = Dict{String,Type}(
     "ProductInteractionModel" => ProductInteractionModel,
     "BiLinearSurgeInteractionModel"  => BiLinearSurgeInteractionModel,
     "DenseSurgeInteractionModel"     => DenseSurgeInteractionModel,
+    "MeerpeilModel"        => MeerpeilModel,
 )
 
 """
@@ -64,6 +65,7 @@ create_model(::Type{ConvInteractionModel},   ms, _) = ConvInteractionModel(ms)
 create_model(::Type{ProductInteractionModel},ms, _) = ProductInteractionModel(ms)
 create_model(::Type{BiLinearSurgeInteractionModel}, ms, _) = BiLinearSurgeInteractionModel(ms)
 create_model(::Type{DenseSurgeInteractionModel},    ms, _) = DenseSurgeInteractionModel(ms)
+create_model(::Type{MeerpeilModel},       ms, _) = MeerpeilModel(ms)
 
 function create_model(::Type{AttentionSurgeModel}, ms, _)
     in_points  = collect(zip(ms["in_lats"],  ms["in_lons"]))

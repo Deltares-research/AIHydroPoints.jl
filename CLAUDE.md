@@ -8,17 +8,17 @@ Julia is managed via [pixi](https://pixi.sh) — prefix all `julia` commands wit
 
 **Run all tests:**
 ```bash
-pixi run julia --project -e "using Pkg; Pkg.test()"
+pixi run julia -e "using Pkg; Pkg.test()"
 ```
 
 **Run a single test file:**
 ```bash
-pixi run julia --project -e 'include("test/models/test_LinearSurgeModel.jl")'
+pixi run julia -e 'include("test/models/test_LinearSurgeModel.jl")'
 ```
 
 **Start a Julia REPL with the project loaded:**
 ```bash
-pixi run julia --project
+pixi run julia
 ```
 
 **Install/update dependencies:**
