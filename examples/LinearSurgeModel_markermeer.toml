@@ -1,0 +1,71 @@
+# AIHydroPoints run configuration -- full settings reference:
+# https://deltares-research.github.io/AIHydroPoints.jl/settings.html
+format_version = 2
+
+# LinearSurgeModel on the Markermeer — wind-driven part of the lake waterlevel
+#
+# The target is the MeerpeilModel output (waterlevel − meerpeil), so run
+# examples/MeerpeilModel.toml first; it writes
+# training_output/markermeer_MeerpeilModel/series_surge_2020.nc.
+# Forcing is at the same 6 lake stations; data are 10-minute, so nlags = 36 is 6 h.
+#
+# Usage:
+#   pixi run julia scripts/train.jl examples/MeerpeilModel.toml --overwrite
+#   pixi run julia scripts/train.jl examples/LinearSurgeModel_markermeer.toml --overwrite
+#
+# Increase nepochs to 100+ for a meaningful training run.
+
+[run_info]
+runid       = "markermeer"
+description = "Linear surge model for 6 Markermeer stations, target = MeerpeilModel output, 2020."
+
+[model_settings]
+model_name = "LinearSurgeModel"
+nlags      = 36
+
+[train_settings]
+nepochs               = 5
+batch_size            = 64
+learning_rate         = 1.0e-3
+lr_decay_factor       = 0.1
+lr_decay_epochs       = 400
+early_stopping_epochs = 5
+weight_decay          = 0.0    # L2 weight decay; 0 = off
+input_noise_std       = 0.0    # Gaussian input-noise augmentation; 0 = off
+validation_split      = 0.2
+
+[data_settings.model_io]
+input  = ["stress_x", "stress_y", "pressure"]
+target = ["surge"]
+
+# ── Training split: Jan–Sep 2020 ──────────────────────────────────────────────
+
+[[data_settings.files]]
+path      = "training_output/markermeer_MeerpeilModel/series_surge_2020.nc"
+format    = "netcdf"
+split     = "training"
+variables = ["surge"]
+timerange = ["2020-01-01T00:00:00", "2020-09-30T23:50:00"]
+
+[[data_settings.files]]
+path      = "../test_data/markermeer_forcing_2020.nc"
+format    = "netcdf"
+split     = "training"
+variables = ["stress_x", "stress_y", "pressure"]
+timerange = ["2020-01-01T00:00:00", "2020-09-30T23:50:00"]
+
+# ── Testing split: Oct–Dec 2020 ───────────────────────────────────────────────
+
+[[data_settings.files]]
+path      = "training_output/markermeer_MeerpeilModel/series_surge_2020.nc"
+format    = "netcdf"
+split     = "testing"
+variables = ["surge"]
+timerange = ["2020-10-01T00:00:00", "2021-01-01T00:00:00"]
+
+[[data_settings.files]]
+path      = "../test_data/markermeer_forcing_2020.nc"
+format    = "netcdf"
+split     = "testing"
+variables = ["stress_x", "stress_y", "pressure"]
+timerange = ["2020-10-01T00:00:00", "2021-01-01T00:00:00"]

@@ -1,0 +1,58 @@
+# AIHydroPoints run configuration -- full settings reference:
+# https://deltares-research.github.io/AIHydroPoints.jl/settings.html
+format_version = 2
+
+# MeerpeilModel — separate the lake-volume signal (meerpeil) from the waterlevel
+#
+# surge = waterlevel − meerpeil.  No trainable parameters: "training" only
+# evaluates the fit and stores the output-station metadata.  The meerpeil series
+# is used whenever it is listed in model_io.input; without it the constant
+# model_settings.meerpeil is used.
+#
+# The written series (training_output/markermeer_MeerpeilModel/series_surge_2020.nc)
+# is the target of examples/LinearSurgeModel_markermeer.toml — run this first.
+#
+# Usage:
+#   pixi run julia scripts/train.jl examples/MeerpeilModel.toml --overwrite
+
+[run_info]
+runid       = "markermeer"
+description = "Meerpeil removal for 6 Markermeer stations, 2020."
+
+[model_settings]
+model_name = "MeerpeilModel"
+meerpeil   = -0.2    # constant fallback (m) when no meerpeil series is given
+
+[train_settings]
+validation_split = 0.2
+
+[data_settings.model_io]
+input  = ["waterlevel", "meerpeil"]
+target = ["surge"]
+
+# The variable is called "surge" in all three files; rename on load.
+
+[[data_settings.files]]
+path      = "../test_data/markermeer_waterlevel_2020.nc"
+format    = "netcdf"
+split     = "training"
+variables = [{name = "surge", as = "waterlevel"}]
+
+[[data_settings.files]]
+path      = "../test_data/markermeer_meerpeil_2020.nc"
+format    = "netcdf"
+split     = "training"
+variables = [{name = "surge", as = "meerpeil"}]
+
+[[data_settings.files]]
+path      = "../test_data/markermeer_waterlevel_meerpeilcorr_2020.nc"
+format    = "netcdf"
+split     = "training"
+variables = ["surge"]
+
+[[output_settings.outputs]]
+split           = "training"
+name            = "surge_2020"
+plot_timeseries = true
+write_stats     = true
+write_series    = true

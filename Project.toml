@@ -39,7 +39,7 @@ cuDNN = "02a925ec-e4fe-4b08-9a7e-0d78e3d38ccd"
 hatyan_core = "503641d4-5328-4570-8fe0-06fcdaed00b2"
 
 [sources]
-MultiTimeSeries = {rev = "main", url = "https://github.com/robot144/MultiTimeSeries.jl"}
+MultiTimeSeries = {rev = "main", url = "https://github.com/WOTrompDeltares/MultiTimeSeries.jl"}
 hatyan_core = {rev = "main", url = "https://github.com/robot144/hatyan_core.jl"}
 
 [compat]

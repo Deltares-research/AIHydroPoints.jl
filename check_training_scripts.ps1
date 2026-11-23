@@ -81,6 +81,8 @@ Invoke-JobGroup @(
     @{ Label = "train ConvWaveModel";           Command = "bin\train.bat examples\ConvWaveModel.toml" }
     @{ Label = "train DeepONetWaveModel";       Command = "bin\train.bat examples\DeepONetWaveModel.toml" }
     @{ Label = "train ConvInteractionModel";    Command = "bin\train.bat examples\ConvInteractionModel.toml" }
+    # Chained: the surge model's target is the MeerpeilModel output.
+    @{ Label = "train MeerpeilModel + LinearSurgeModel (markermeer)"; Command = "bin\train.bat examples\MeerpeilModel.toml --overwrite && bin\train.bat examples\LinearSurgeModel_markermeer.toml --overwrite" }
 )
 
 Invoke-JobGroup @(

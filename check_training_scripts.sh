@@ -94,7 +94,8 @@ run_group() {
     else
         for entry in "$@"; do
             local label="${entry%%:::*}" cmd="${entry#*:::}"
-            run "$label" $cmd
+            # via bash -c so chained entries ("a && b") also work without parallel
+            run "$label" bash -c "$cmd"
         done
     fi
 }
@@ -120,7 +121,8 @@ run_group \
     "train ConvInteractionModel:::bin/train examples/ConvInteractionModel.toml --overwrite" \
     "train ProductInteractionModel:::bin/train examples/ProductInteractionModel.toml --overwrite" \
     "train BiLinearSurgeInteractionModel:::bin/train examples/BiLinearSurgeInteractionModel.toml --overwrite" \
-    "train DenseSurgeInteractionModel:::bin/train examples/DenseSurgeInteractionModel.toml --overwrite"
+    "train DenseSurgeInteractionModel:::bin/train examples/DenseSurgeInteractionModel.toml --overwrite" \
+    "train MeerpeilModel + LinearSurgeModel (markermeer):::bin/train examples/MeerpeilModel.toml --overwrite && bin/train examples/LinearSurgeModel_markermeer.toml --overwrite"
 
 run_group \
     "predict ConvSurgeModel:::bin/predict examples/predict_ConvSurgeModel.toml" \
