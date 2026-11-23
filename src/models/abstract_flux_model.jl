@@ -114,6 +114,27 @@ preprocessed input tuple into train/validation portions.
 _take_last_dim(x::Tuple, idx) = map(a -> copy(selectdim(a, ndims(a), idx)), x)
 
 """
+    _populate_output_metadata!(settings::Dict{String, Any},
+                               target::Dict{String, TimeSeries})
+
+Populate `"out_names"`, `"out_lons"`, `"out_lats"`, and `"out_quantity"` in
+`settings` from the first `TimeSeries` in `target`, unless `"out_names"` is
+already present.  Called at the start of every `train_model!` so the model is
+self-contained for subsequent inference.
+"""
+function _populate_output_metadata!(settings::Dict{String, Any},
+                                    target::Dict{String, TimeSeries})
+    if !haskey(settings, "out_names")
+        ts_ref = first(values(target))
+        settings["out_names"]    = get_names(ts_ref)
+        settings["out_lons"]     = Float64.(get_longitudes(ts_ref))
+        settings["out_lats"]     = Float64.(get_latitudes(ts_ref))
+        settings["out_quantity"] = get_quantity(ts_ref)
+    end
+    return settings
+end
+
+"""
     preprocess(model, input, target) -> (x::Tuple, y)
 
 Training-time form of `preprocess`: build the input tuple `x` **and** the target
@@ -169,15 +190,7 @@ function train_model!(model::AbstractFluxModel, train_settings::TrainingSettings
                       val_target::Union{Dict{String,TimeSeries},Nothing} = nothing)
 
     settings = get_settings(model)
-
-    # Populate output metadata from target if not yet present
-    if !haskey(settings, "out_names")
-        ts_ref = first(values(target))
-        settings["out_names"]    = get_names(ts_ref)
-        settings["out_lons"]     = Float64.(get_longitudes(ts_ref))
-        settings["out_lats"]     = Float64.(get_latitudes(ts_ref))
-        settings["out_quantity"] = get_quantity(ts_ref)
-    end
+    _populate_output_metadata!(settings, target)
 
     # Build train tensors (per-family train-form preprocess). y is 2-D with the
     # batch/sample axis last; x is the input tuple sharing that last axis.
