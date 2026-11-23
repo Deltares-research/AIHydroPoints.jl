@@ -6,7 +6,7 @@ version = "0.1.0"
 
 [tasks]
 install-julia = "juliaup add 1.12.5"
-julia = "julia +1.12.5"
+julia = "julia +1.12.5 --project"
 
 [dependencies]
 quarto = ">=1.9,<2"
