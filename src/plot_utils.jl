@@ -2,6 +2,7 @@ using Plots
 using Statistics
 using Printf: @sprintf
 using CSV
+using MultiTimeSeries: linear_fit!
 using hatyan_core: fft_series, TimeSeries, get_values, get_times, get_names,
                    get_longitudes, get_latitudes, get_quantity, get_source,
                    get_frequencies, get_amplitudes,

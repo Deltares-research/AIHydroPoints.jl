@@ -127,4 +127,8 @@ mkdir(temp_dir) # create a new empty temp directory
    @testset "DenseSurgeInteractionModel" begin
       include("models/test_DenseSurgeInteractionModel.jl")
    end
+
+   @testset "MeerpeilModel" begin
+      include("models/test_MeerpeilModel.jl")
+   end
 end
