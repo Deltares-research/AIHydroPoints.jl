@@ -1,7 +1,8 @@
 # MeerpeilModel.jl
 #
-# Concrete subtype of AbstractVolumeModel that removes the meerpeil (lake-mean
-# water level) from the waterlevel: surge = waterlevel − meerpeil.
+# Concrete subtype of AbstractVolumeModel that predicts the lake-volume signal as
+# the meerpeil (lake-mean water level), the same at every output station.  The
+# residual waterlevel − meerpeil is the wind-driven surge.
 # Has no trainable parameters, so it overrides train_model! with a fit-evaluation
 # only (no optimisation loop).
 
@@ -9,26 +10,11 @@ using Flux
 using Printf: @sprintf
 
 """
-    MeerpeilSubtraction
-
-Parameter-free Flux layer computing `waterlevel .- meerpeil`.  Called on the
-tuple `(x_waterlevel, x_meerpeil)` with shapes `(nstations, ntimes)` and
-`(1, ntimes)`; the meerpeil is broadcast over stations.
-
-Not exported — construct via `MeerpeilModel`.
-"""
-struct MeerpeilSubtraction end
-
-(m::MeerpeilSubtraction)(x::Tuple) = m(x...)
-(::MeerpeilSubtraction)(x_waterlevel, x_meerpeil) = x_waterlevel .- x_meerpeil
-
-Flux.@layer MeerpeilSubtraction
-
-"""
     MeerpeilModel <: AbstractVolumeModel
 
-Removes the lake-volume signal from waterlevel series: `surge = waterlevel − meerpeil`.
-Has no trainable parameters.
+Predicts the lake-volume signal at the output stations as the meerpeil
+(lake-mean water level).  The residual `waterlevel − meerpeil`
+(`write_residuals = true`) is the wind-driven surge.  Has no trainable parameters.
 
 ## Constructor
 
@@ -40,7 +26,7 @@ Optional key in `settings`: `"meerpeil"` (Real) — constant meerpeil fallback.
 
 ## Input convention
 
-- `input["waterlevel"]` — waterlevel at the output stations (required).
+- `input["waterlevel"]` — provides the times and output stations (values unused).
 - `input["meerpeil"]`   — meerpeil series at **one** location, broadcast to all
   stations (optional).  When present it is used in both training and inference,
   so the meerpeil/surge separation is exact; when absent the constant
@@ -48,9 +34,9 @@ Optional key in `settings`: `"meerpeil"` (Real) — constant meerpeil fallback.
 
 ## Tensor layout
 
-`preprocess` returns `(x_waterlevel, x_meerpeil)`:
-- `x_waterlevel :: Float32 (nstations, ntimes)`
-- `x_meerpeil   :: Float32 (1, ntimes)` — broadcast over stations by `MeerpeilSubtraction`
+`preprocess` returns the 1-tuple `(x_meerpeil,)` with
+`x_meerpeil :: Float32 (nstations, ntimes)` — the meerpeil repeated over stations.
+The flux model is the parameter-free `Chain(only)`, which unwraps the 1-tuple.
 """
 mutable struct MeerpeilModel <: AbstractVolumeModel
     flux_model
@@ -70,7 +56,9 @@ function MeerpeilModel(settings::Dict{String, Any})
         error("MeerpeilModel: settings[\"meerpeil\"] must be a number, " *
               "got $(repr(settings["meerpeil"]))")
     end
-    return MeerpeilModel(MeerpeilSubtraction(), settings)
+    # `only` unwraps the 1-tuple `(x_meerpeil,)` from preprocess so the flux model
+    # is callable uniformly as `chain(x)`; there are no trainable parameters.
+    return MeerpeilModel(Chain(only), settings)
 end
 
 get_flux_model(m::MeerpeilModel) = m.flux_model
@@ -119,14 +107,16 @@ end
     preprocess(model::MeerpeilModel, input::Dict{String, TimeSeries})
         -> (Tuple, Dict{String, TimeSeries})
 
-Returns `((x_waterlevel, x_meerpeil), output)` where `x_waterlevel` comes from
-the shared [`_volume_waterlevel`](@ref), `x_meerpeil` from
-[`_meerpeil_values`](@ref), and `output` from [`_alloc_volume_output`](@ref).
+Returns `((x_meerpeil,), output)` where `x_meerpeil :: Float32 (nstations, ntimes)`
+is [`_meerpeil_values`](@ref) repeated over the stations of the reference
+[`_volume_reference`](@ref), and `output` comes from [`_alloc_volume_output`](@ref).
 """
 function preprocess(model::MeerpeilModel, input::Dict{String, TimeSeries})
-    x_waterlevel, ts = _volume_waterlevel(model, input)       # (nstations, ntimes)
-    x_meerpeil = _meerpeil_values(model, input, get_times(ts)) # (1, ntimes)
-    return (x_waterlevel, x_meerpeil), _alloc_volume_output(model, ts)
+    ts        = _volume_reference(model, input)
+    nstations = length(get_names(ts))
+    mp        = _meerpeil_values(model, input, get_times(ts))   # (1, ntimes)
+    x_meerpeil = repeat(mp, nstations, 1)                        # (nstations, ntimes)
+    return (x_meerpeil,), _alloc_volume_output(model, ts)
 end
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -141,7 +131,8 @@ end
 
 `MeerpeilModel` has no trainable parameters, so there is no optimisation loop.
 This populates the output metadata (`"out_names"`, `"out_lons"`, `"out_lats"`,
-`"out_quantity"`) from `target` and evaluates the fit.
+`"out_quantity"`) from `target` and evaluates the fit, i.e. the RMSE of the
+residual `waterlevel − meerpeil` (the surge).
 
 Returns `([train_rmse], [val_rmse])` — one "epoch" each, so the result fits the
 loss-plot / summary flow of `train`.  `val_rmse` is computed on

@@ -1,6 +1,7 @@
 using Test
 using AIHydroPoints
 using Dates
+using Statistics: mean
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Helpers
@@ -26,13 +27,11 @@ function make_meerpeil_input(; nstations=3, ntimes=40, with_series=true)
     return input
 end
 
-"""Target `surge = waterlevel − meerpeil series` for `input`."""
-function make_meerpeil_target(input)
-    wl = input["waterlevel"]
-    surge = get_values(wl) .- get_values(input["meerpeil"])
-    return Dict{String, TimeSeries}("surge" => make_volume_ts(Float32.(surge), "surge";
-                                                              names=get_names(wl)))
-end
+"""Target dict: the waterlevel itself (like the tide models)."""
+make_meerpeil_target(input) = Dict{String, TimeSeries}("waterlevel" => input["waterlevel"])
+
+"""Expected surge residual `waterlevel − meerpeil series`."""
+expected_surge(input) = get_values(input["waterlevel"]) .- get_values(input["meerpeil"])
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Construction
@@ -59,21 +58,21 @@ end
 
 @testset "MeerpeilModel predict" begin
     input = make_meerpeil_input()
-    wl = get_values(input["waterlevel"])
     mp = get_values(input["meerpeil"])
 
-    # Series present: used, and takes precedence over the constant
+    # Series present: used (broadcast to all stations), takes precedence over constant
     m = MeerpeilModel(Dict{String, Any}("meerpeil" => 100.0))
     out = predict(m, input)
-    @test collect(keys(out)) == ["surge"]
-    @test get_values(out["surge"]) ≈ wl .- mp
-    @test get_times(out["surge"]) == get_times(input["waterlevel"])
-    @test get_names(out["surge"]) == get_names(input["waterlevel"])
+    @test collect(keys(out)) == ["waterlevel"]
+    @test size(get_values(out["waterlevel"])) == (3, 40)
+    @test get_values(out["waterlevel"]) ≈ repeat(mp, 3, 1)
+    @test get_times(out["waterlevel"]) == get_times(input["waterlevel"])
+    @test get_names(out["waterlevel"]) == get_names(input["waterlevel"])
 
     # No series: constant is used
     input_const = make_meerpeil_input(with_series=false)
     out_const = predict(m, input_const)
-    @test get_values(out_const["surge"]) ≈ get_values(input_const["waterlevel"]) .- 100f0
+    @test all(get_values(out_const["waterlevel"]) .== 100f0)
 
     # Neither series nor constant
     m_none = MeerpeilModel(Dict{String, Any}())
@@ -87,13 +86,12 @@ end
     @test occursin("exactly one location", err.value.msg)
 end
 
-@testset "MeerpeilModel waterlevel location alignment" begin
+@testset "MeerpeilModel output location alignment" begin
     input = make_meerpeil_input(nstations=3)
     m = MeerpeilModel(Dict{String, Any}("out_names" => ["s3", "s1"]))
     out = predict(m, input)
-    @test get_names(out["surge"]) == ["s3", "s1"]
-    @test get_values(out["surge"]) ≈
-          get_values(input["waterlevel"])[[3, 1], :] .- get_values(input["meerpeil"])
+    @test get_names(out["waterlevel"]) == ["s3", "s1"]
+    @test size(get_values(out["waterlevel"])) == (2, 40)
 end
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -103,21 +101,22 @@ end
 @testset "MeerpeilModel train_model!" begin
     input  = make_meerpeil_input()
     target = make_meerpeil_target(input)
+    surge  = expected_surge(input)
 
     m = MeerpeilModel(Dict{String, Any}())
     train_losses, val_losses = train_model!(m, TrainingSettings(nepochs=5), input, target)
 
-    @test m.settings["out_names"] == get_names(target["surge"])
-    @test m.settings["out_quantity"] == "surge"
+    @test m.settings["out_names"] == get_names(target["waterlevel"])
+    @test m.settings["out_quantity"] == "waterlevel"
     @test length(train_losses) == 1          # one evaluation, independent of nepochs
-    @test train_losses[1] ≈ 0f0 atol=1f-6    # exact separation with the series
+    @test train_losses[1] ≈ sqrt(mean(abs2, surge))   # RMSE of the surge residual
     @test isempty(val_losses)
 
-    # validation_split
+    # validation_split: last 10 of 40 time steps
     m2 = MeerpeilModel(Dict{String, Any}())
-    _, val2 = train_model!(m2, TrainingSettings(validation_split=0.25), input, target)
-    @test length(val2) == 1
-    @test val2[1] ≈ 0f0 atol=1f-6
+    tl2, val2 = train_model!(m2, TrainingSettings(validation_split=0.25), input, target)
+    @test tl2[1]  ≈ sqrt(mean(abs2, surge[:, 1:30]))
+    @test val2[1] ≈ sqrt(mean(abs2, surge[:, 31:40]))
 
     # explicit validation data
     val_input  = make_meerpeil_input()
@@ -125,8 +124,7 @@ end
     m3 = MeerpeilModel(Dict{String, Any}())
     _, val3 = train_model!(m3, TrainingSettings(), input, target;
                            val_input=val_input, val_target=val_target)
-    @test length(val3) == 1
-    @test val3[1] ≈ 0f0 atol=1f-6
+    @test val3[1] ≈ sqrt(mean(abs2, expected_surge(val_input)))
 end
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -147,22 +145,31 @@ end
     @test create_model(ms, Dict{String, TimeSeries}()) isa MeerpeilModel
 end
 
-@testset "MeerpeilModel write_outputs (no trainable parameters)" begin
+# ──────────────────────────────────────────────────────────────────────────────
+# write_outputs — summary without trainable parameters + surge residual
+# ──────────────────────────────────────────────────────────────────────────────
+
+@testset "MeerpeilModel write_outputs (surge residual)" begin
     input  = make_meerpeil_input()
     target = make_meerpeil_target(input)
     save_dir = joinpath(temp_dir, "meerpeil_write_outputs")
     mkpath(save_dir)
     m = MeerpeilModel(Dict{String, Any}("model_name" => "MeerpeilModel",
                                         "model_dir" => save_dir,
-                                        "out_quantities" => ["surge"]))
+                                        "out_quantities" => ["waterlevel"]))
     train_model!(m, TrainingSettings(), input, target)
 
     data = Dict{String, NamedTuple}("training" => (input=input, target=target))
     all_settings = Dict{String, Any}("output_settings" => Dict{String, Any}(
-        "outputs" => [Dict{String, Any}("split" => "training", "write_stats" => true)]))
+        "outputs" => [Dict{String, Any}("split" => "training", "name" => "lake",
+                                        "write_residuals" => true)]))
     write_outputs(m, data, all_settings)
 
     summary = toml_read(joinpath(save_dir, "summary.toml"))
     @test summary["n_params"] == 0
-    @test summary["rmse_training"] ≈ 0 atol=1e-6
+
+    # The residual is the surge: waterlevel − meerpeil
+    resid = TimeSeries(JLD2TimeSeries(joinpath(save_dir, "residual_lake.jld2"); varname="values"))
+    @test get_values(resid) ≈ expected_surge(input)
+    @test get_names(resid) == get_names(input["waterlevel"])
 end

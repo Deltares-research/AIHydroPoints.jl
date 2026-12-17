@@ -4,9 +4,9 @@ format_version = 2
 
 # LinearSurgeModel on the Markermeer — wind-driven part of the lake waterlevel
 #
-# The target is the MeerpeilModel output (waterlevel − meerpeil), so run
+# The target is the MeerpeilModel residual (waterlevel − meerpeil), so run
 # examples/MeerpeilModel.toml first; it writes
-# training_output/markermeer_MeerpeilModel/series_surge_2020.nc.
+# training_output/markermeer_MeerpeilModel/residual_lake_2020.jld2.
 # Forcing is at the same 6 lake stations; data are 10-minute, so nlags = 36 is 6 h.
 #
 # Usage:
@@ -17,7 +17,7 @@ format_version = 2
 
 [run_info]
 runid       = "markermeer"
-description = "Linear surge model for 6 Markermeer stations, target = MeerpeilModel output, 2020."
+description = "Linear surge model for 6 Markermeer stations, target = MeerpeilModel residual, 2020."
 
 [model_settings]
 model_name = "LinearSurgeModel"
@@ -41,10 +41,10 @@ target = ["surge"]
 # ── Training split: Jan–Sep 2020 ──────────────────────────────────────────────
 
 [[data_settings.files]]
-path      = "training_output/markermeer_MeerpeilModel/series_surge_2020.nc"
-format    = "netcdf"
+path      = "training_output/markermeer_MeerpeilModel/residual_lake_2020.jld2"
+format    = "jld2"
 split     = "training"
-variables = ["surge"]
+variables = [{name = "values", as = "surge"}]
 timerange = ["2020-01-01T00:00:00", "2020-09-30T23:50:00"]
 
 [[data_settings.files]]
@@ -57,10 +57,10 @@ timerange = ["2020-01-01T00:00:00", "2020-09-30T23:50:00"]
 # ── Testing split: Oct–Dec 2020 ───────────────────────────────────────────────
 
 [[data_settings.files]]
-path      = "training_output/markermeer_MeerpeilModel/series_surge_2020.nc"
-format    = "netcdf"
+path      = "training_output/markermeer_MeerpeilModel/residual_lake_2020.jld2"
+format    = "jld2"
 split     = "testing"
-variables = ["surge"]
+variables = [{name = "values", as = "surge"}]
 timerange = ["2020-10-01T00:00:00", "2021-01-01T00:00:00"]
 
 [[data_settings.files]]

@@ -2,14 +2,16 @@
 # https://deltares-research.github.io/AIHydroPoints.jl/settings.html
 format_version = 2
 
-# MeerpeilModel — separate the lake-volume signal (meerpeil) from the waterlevel
+# MeerpeilModel — lake-volume signal (meerpeil) at the Markermeer stations
 #
-# surge = waterlevel − meerpeil.  No trainable parameters: "training" only
-# evaluates the fit and stores the output-station metadata.  The meerpeil series
-# is used whenever it is listed in model_io.input; without it the constant
-# model_settings.meerpeil is used.
+# Lake analogue of the tide models: predicts the slow lake-volume signal (the
+# meerpeil, the same at every station) with the waterlevel as target.  The
+# residual waterlevel − meerpeil is the wind-driven surge.  No trainable
+# parameters: "training" only evaluates the fit (RMSE = surge magnitude) and
+# stores the output-station metadata.  The meerpeil series is used whenever it is
+# listed in model_io.input; without it the constant model_settings.meerpeil is used.
 #
-# The written series (training_output/markermeer_MeerpeilModel/series_surge_2020.nc)
+# The residual (training_output/markermeer_MeerpeilModel/residual_lake_2020.jld2)
 # is the target of examples/LinearSurgeModel_markermeer.toml — run this first.
 #
 # Usage:
@@ -17,7 +19,7 @@ format_version = 2
 
 [run_info]
 runid       = "markermeer"
-description = "Meerpeil removal for 6 Markermeer stations, 2020."
+description = "Meerpeil (lake-volume signal) for 6 Markermeer stations, 2020."
 
 [model_settings]
 model_name = "MeerpeilModel"
@@ -28,9 +30,9 @@ validation_split = 0.2
 
 [data_settings.model_io]
 input  = ["waterlevel", "meerpeil"]
-target = ["surge"]
+target = ["waterlevel"]
 
-# The variable is called "surge" in all three files; rename on load.
+# The variable is called "surge" in both files; rename on load.
 
 [[data_settings.files]]
 path      = "../test_data/markermeer_waterlevel_2020.nc"
@@ -44,15 +46,9 @@ format    = "netcdf"
 split     = "training"
 variables = [{name = "surge", as = "meerpeil"}]
 
-[[data_settings.files]]
-path      = "../test_data/markermeer_waterlevel_meerpeilcorr_2020.nc"
-format    = "netcdf"
-split     = "training"
-variables = ["surge"]
-
 [[output_settings.outputs]]
 split           = "training"
-name            = "surge_2020"
+name            = "lake_2020"
 plot_timeseries = true
 write_stats     = true
-write_series    = true
+write_residuals = true    # → residual_lake_2020.jld2 = waterlevel − meerpeil (surge)

@@ -12,7 +12,6 @@ using NCDatasets.CommonDataModel: @select
 
 fn_waterlevel = "markermeer_waterlevel.nc"
 fn_meerpeil = "markermeer_meerpeil.nc"
-fn_meerpeilcorr = "markermeer_waterlevel_meerpeilcorr.nc"
 fn_forcing = "markermeer_forcing.nc"
 
 out_dir = joinpath("..", "..", "test_data")
@@ -59,21 +58,17 @@ end
 
 ds_waterlevel = NCDataset(fn_waterlevel)
 ds_meerpeil = NCDataset(fn_meerpeil)
-ds_meerpeilcorr = NCDataset(fn_meerpeilcorr)
 ds_forcing = NCDataset(fn_forcing)
 
 # %%
 
 ds_waterlevel_crop = select_timerange(ds_waterlevel, joinpath(out_dir, "markermeer_waterlevel_2020.nc"), tstart, tend)
 ds_meerpeil_crop = select_timerange(ds_meerpeil, joinpath(out_dir, "markermeer_meerpeil_2020.nc"), tstart, tend)
-ds_meerpeilcorr_crop = select_timerange(ds_meerpeilcorr, joinpath(out_dir, "markermeer_waterlevel_meerpeilcorr_2020.nc"), tstart, tend)
 ds_forcing_crop = select_timerange(ds_forcing, joinpath(out_dir, "markermeer_forcing_2020.nc"), tstart, tend)
 
 close(ds_waterlevel)
 close(ds_meerpeil)
-close(ds_meerpeilcorr)
 close(ds_forcing)
 close(ds_waterlevel_crop)
 close(ds_meerpeil_crop)
-close(ds_meerpeilcorr_crop)
 close(ds_forcing_crop)
