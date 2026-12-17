@@ -111,6 +111,23 @@ train_model!(model, train_settings, data["training"].input, data["training"].tar
 predict(model, data["testing"].input)
 ```
 
+### Example: lake volume signal followed by a surge model
+
+The Markermeer configs demonstrate a two-stage workflow using files in
+`test_data/`:
+
+1. [`examples/MeerpeilModel.toml`](../examples/MeerpeilModel.toml) loads
+   `waterlevel` and a single-location `meerpeil` series. Its target is the
+   observed `waterlevel`. With `write_residuals = true`, the output pipeline
+   writes the residual `waterlevel − meerpeil` as a JLD2 file with the
+   `"values"` variable.
+2. [`examples/LinearSurgeModel_markermeer.toml`](../examples/LinearSurgeModel_markermeer.toml)
+   reads that residual as `"surge"` and trains on wind stress and pressure.
+
+Run the configs in order: the second config depends on the residual created by
+the first. `MeerpeilModel` predicts the lake-volume signal, not the surge; the
+surge is the residual and is the surge model's target.
+
 ### Example: single file split by timerange
 
 When training and validation come from the same file, repeat the entry with different

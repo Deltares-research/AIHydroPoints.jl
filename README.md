@@ -7,14 +7,15 @@ The purpose of this time-series based AI model is to have a simple and fast benc
 The inputs are time-series of winds, air-pressure, tides, and surge from ERA5 / DCSM-FM.
 The outputs are time-series of tides, surge, waves, and their interaction at a number of locations.
 
-The AI model contains four modules:
+The AI model contains five model families:
 
 - **Tides** — takes time and location identity as input; trained on multi-year tidal records.
 - **Surge** — takes lagged wind stress and pressure at a few locations as input.
 - **Waves** — takes lagged wind speed and direction at input locations; encodes output stations via one-hot vectors.
 - **Tide–surge interaction** — takes lagged tide and surge at each station as input and predicts the non-linear residual.
+- **Lake volume** — predicts slow lake-level changes (meerpeil); the residual waterlevel is the wind-driven surge.
 
-Summing all four outputs gives the total water level.  The architecture captures both local and generic dynamics: a one-hot station vector selects station-specific parameters while shared layers encode the common physics.
+The tide and lake-volume models predict slow waterlevel components; their residuals can be modelled as surge. Together with the interaction component, these outputs can be combined to reconstruct total water level. The architecture captures both local and generic dynamics: a one-hot station vector selects station-specific parameters while shared layers encode the common physics.
 
 The model has no internal state, which makes it equally suitable for hindcasts (reanalysis winds) and forecasts (NWP winds).
 
@@ -30,9 +31,9 @@ Full documentation is available at:
 
 ## Status
 
-All four models (tides, surges, waves, interaction) are fully implemented and tested.
+The tide, surge, wave, and interaction families are implemented and tested. The lake-volume family currently has `MeerpeilModel`, a deterministic model, with a Markermeer config-driven demonstration.
 
-- Model hierarchy: `AbstractModel → AbstractFluxModel → Abstract{Surge,Tide,Wave,Interaction}Model → concrete models`
+- Model hierarchy: `AbstractModel → AbstractFluxModel → Abstract{Surge,Tide,Wave,Interaction,Volume}Model → concrete models`
 - Settings split: model architecture lives in a `Dict{String,Any}`; training hyperparameters live in `TrainingSettings` — see `docs/settings.md`
 - 530 unit tests pass (`pixi run julia --project -e "using Pkg; Pkg.test()"`)
 - All training and prediction scripts smoke-tested end-to-end via `check_training_scripts.sh`
@@ -97,6 +98,8 @@ directly after `using AIHydroPoints`.
 | `models/DeepONetWaveModel.jl` | Conv branch + dot-product station merge |
 | `models/AbstractInteractionModel.jl` | Shared interaction `preprocess` (one-hot + tide/surge lags, Z-score), `postprocess!`, `train_model!` |
 | `models/ConvInteractionModel.jl` | `InteractionInputLayer` gate + strided Conv1D |
+| `models/AbstractVolumeModel.jl` | Shared lake-volume reference, output allocation, train-form `preprocess`, and `postprocess!` |
+| `models/MeerpeilModel.jl` | Deterministic lake-volume signal from a meerpeil series or constant; surge is the waterlevel residual |
 
 ### Utilities
 

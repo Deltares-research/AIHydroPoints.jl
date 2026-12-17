@@ -93,13 +93,14 @@ between the customisation points:
 - `forward` returns a **2-D** array (`(locations, time)` for surge/tide, or
   `(1, nsamples)` for the station×time wave/interaction models).
 
-**All four families** now follow this convention (since the package-wide
+All model families follow this convention (since the package-wide
 `train_model!` unification). The Flux model is
 called uniformly as `get_flux_model(m)(x)` — every flux model is callable on its
 input tuple (single-input Dense/Conv chains prepend `only` to unwrap the 1-tuple;
 multi-arg models carry a `(m)(x::Tuple) = m(x...)` method). As a result `forward`
-and `train_model!` are provided **generically** at this level and no family
-overrides them; each per-family section below documents only its own
+is provided generically at this level. Most families inherit the generic
+`train_model!`; `MeerpeilModel` overrides it because it has no trainable
+parameters. Each per-family section below documents its own
 `preprocess`/`postprocess!` layout.
 
 ### Required customisation points
@@ -333,6 +334,52 @@ AbstractModel
     └── AbstractFluxModel   — predict, save_params, load_params!, forward, train_model!
             └── AbstractTideModel  — preprocess, preprocess(…,target), postprocess!
                     └── DeepONetTideModel
+```
+
+## AbstractVolumeModel (`AbstractVolumeModel.jl`)
+
+`AbstractVolumeModel <: AbstractFluxModel` is the shared base for lake-volume
+models. Like tide models, volume models predict a slow waterlevel component.
+The residual `observed waterlevel − predicted volume signal` is the
+wind-driven surge and can be saved with `write_residuals` for use as a surge
+model's target.
+
+### Shared implementations
+
+| Method | What it does |
+|---|---|
+| `_volume_reference` | Reads `input["waterlevel"]` for timestamps and station metadata, aligning station order to `out_names` when available. |
+| `_alloc_volume_output` | Allocates a zero-initialised `Dict("waterlevel" => ts)` output. |
+| `preprocess(m, input, target)` | Train form: reuses the concrete model's predict-form `preprocess` and uses `target["waterlevel"]` as `y`. |
+| `postprocess!` | Writes the 2-D prediction into `output["waterlevel"].values`. |
+
+Each volume model implements its own 2-argument `preprocess` and flux model.
+`MeerpeilModel` has no trainable parameters, so it overrides the generic
+training loop to evaluate its deterministic output without optimisation.
+Future discharge-driven volume models can instead inherit the generic training
+loop to fit their trainable parameters.
+
+### MeerpeilModel
+
+`MeerpeilModel` predicts a single lake-level series from either
+`input["meerpeil"]` (one location, broadcast to all waterlevel stations) or the
+constant `model_settings["meerpeil"]`. Its output is the meerpeil at every
+output station; it does **not** output surge. The surge residual is
+`waterlevel − meerpeil`.
+
+The Markermeer config workflow is:
+
+1. Run `examples/MeerpeilModel.toml`. Its output entry uses
+   `write_residuals = true`, creating `residual_lake_2020.jld2` in the model
+   directory. That residual is the surge.
+2. Run `examples/LinearSurgeModel_markermeer.toml`. It reads the residual as
+   its `"surge"` target and uses wind stress and pressure as inputs.
+
+```
+AbstractModel
+    └── AbstractFluxModel
+            └── AbstractVolumeModel
+                    └── MeerpeilModel
 ```
 
 ## DeepONetTideModel (`DeepONetTideModel.jl`)

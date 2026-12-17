@@ -37,7 +37,7 @@ the label in output file names; if omitted, the `split` label is used.
 | `plot_stats` | `false` | Geographic maps of per-station statistics (station lon/lat scatter on an EMODnet bathymetry background) in `<name>_stats/`. `true` maps RMSE + bias; a list (e.g. `["rmse","bias"]`) selects stats. The basemap is fetched once and cached (offline → plotted without background). |
 | `write_stats` | `true` if split is `"testing"`, else `false` | Write per-station statistics (RMSE, bias, correlation) to `stats_<name>.csv`. |
 | `write_series` | `false` | Write predicted time series to `series_<name>.<ext>` in `series_format`. |
-| `write_residuals` | `false` | Write observed − predicted residual series to `residual_<name>.jld2` (or `residual_path`). |
+| `write_residuals` | `false` | Write observed − predicted residual series to `residual_<name>.jld2` (or `residual_path`). The JLD2 series stores its values in `"values"`; this is useful for chaining component models (e.g. observed waterlevel minus MeerpeilModel's lake-level prediction becomes a surge-model target). |
 | `plot_tidal_analysis` | `false` | *(Tide models only.)* Run harmonic analysis on obs and predicted; save per-station amplitude+phase comparison PNGs to `<name>_tidal_analysis/`. Controlled by global keys `tidal_analysis_constituents` and `tidal_analysis_max_constituents`. |
 
 > **Renamed in format version 2:** the plot flags gained a `plot_` prefix

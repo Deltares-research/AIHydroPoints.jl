@@ -52,6 +52,13 @@ Models and refactors
   baselines (wind+pressure-only, and +tide via concatenation instead of
   `BiLinearSurgeInteractionModel`'s gate); 5-station 1/5/20yr baselines in the
   leaderboard. See Open task 25 and `brainstorm_surge_model_status.md` item 2.
+- **Lake-volume model foundation** — `AbstractVolumeModel` and deterministic
+  `MeerpeilModel` follow the tide-model output convention: predict the lake-level
+  signal, then write `observed waterlevel − prediction` as the surge residual.
+  The Markermeer configs demonstrate the pipeline end-to-end:
+  `examples/MeerpeilModel.toml` writes a residual for
+  `examples/LinearSurgeModel_markermeer.toml` to use as its target. This is a
+  first config-driven prototype; broader lake training remains open below.
 
 Docs and comms
 - **Presentation** — first draft plus refined methods/results.
@@ -221,8 +228,11 @@ Docs and comms
     + 10-min target would pass and mis-align downstream (detect-and-error for now; a
     resample/align policy is a larger change).
 20. [ ] **Lake training** — extend beyond the North Sea coastal stations to lakes.
-    Scope (data sources, target quantities, whether existing surge/tide models
-    apply as-is) still to be worked out.
+    The first volume-model foundation and config-driven Markermeer
+    MeerpeilModel → LinearSurgeModel workflow are now in place. Still open:
+    evaluate the 2020 prototype, prepare robust train/validation/testing
+    cutouts, and determine whether/how to train discharge-driven volume models
+    and extend the workflow to other lakes.
 21. [ ] **World-wide GTSM surrogate (FUTURA)** — train a global surrogate of GTSM
     (Global Tide and Surge Model) using this same ML approach, rather than the
     North Sea only. Likely depends on task 15 (DVC) for handling the much larger

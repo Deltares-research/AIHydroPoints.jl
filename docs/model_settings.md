@@ -126,6 +126,39 @@ Concrete models: `DeepONetTideModel`, `ProductTideModel`.
 
 ---
 
+## Volume model settings
+
+Volume models predict the slow lake-volume signal at the waterlevel stations,
+analogous to tide models. The surge is the residual
+`waterlevel − predicted_volume_signal`; enable `write_residuals` to save it as
+a target for a surge model.
+
+Concrete models: `MeerpeilModel`.
+
+### Input and target
+
+`model_io.input` must include `"waterlevel"` to provide the output station
+metadata and timestamps. `MeerpeilModel` also accepts an optional one-location
+`"meerpeil"` series, which it broadcasts to every waterlevel station. Its
+`model_io.target` is `"waterlevel"`.
+
+### Optional settings
+
+| Key | Default | Description |
+|---|---|---|
+| `"meerpeil"` | — | Constant meerpeil used by `MeerpeilModel` when no `input["meerpeil"]` series is supplied. The input series takes precedence when present. |
+| `"model_dir"` | derived from `runid` + `model_name` | Directory for saved model files. |
+
+`MeerpeilModel` has no trainable parameters. Its training step evaluates the
+fit (RMSE of the waterlevel minus meerpeil residual) and stores station
+metadata; there is no optimisation loop.
+
+See [`examples/MeerpeilModel.toml`](../examples/MeerpeilModel.toml) for the
+Markermeer config. The residual file it writes can be used as the target in
+[`examples/LinearSurgeModel_markermeer.toml`](../examples/LinearSurgeModel_markermeer.toml).
+
+---
+
 ## Wave model settings
 
 The wave model takes lagged wind speed and direction at `nlocations_input` input locations
