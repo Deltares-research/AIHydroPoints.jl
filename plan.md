@@ -214,9 +214,9 @@ Docs and comms
     `brainstorm_surge_model_status.md` items 4/8.
 18. [ ] **Stale `run_settings.toml` for pre-format-v2 baselines** (records only; not
     replayable against the new reader unless migrated).
-19. [ ] **Minor data-settings robustness (deferred):** (a) warn when a variable is
-    provided by more than one file in the same split — `flat[as] = …` currently
-    overwrites silently; (b) detect mixed sampling grids — `_intersect_times` clips
+19. [ ] **Minor data-settings robustness (deferred):** (a) ~~warn when a variable is
+    provided by more than one file in the same split~~ — **done** with event support
+    (`plan_events.md` Phase 1): it is now an error; (b) detect mixed sampling grids — `_intersect_times` clips
     the range only and does not verify a common timestamp grid, so e.g. hourly input
     + 10-min target would pass and mis-align downstream (detect-and-error for now; a
     resample/align policy is a larger change).

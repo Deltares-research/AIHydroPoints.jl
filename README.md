@@ -105,7 +105,7 @@ directly after `using AIHydroPoints`.
 | `train.jl` | `train(toml)` — full training pipeline: load → augment → create → train → save → outputs |
 | `predict.jl` | `predict(toml)` — inference pipeline: load weights → run → outputs |
 | `input_processing.jl` | `validate_and_augment_settings!`, `MODEL_REGISTRY`, `create_model` |
-| `data_loading.jl` | `load_data` — loads any split configuration from TOML data settings |
+| `data_loading.jl` | `load_data` — loads any split configuration from TOML data settings (continuous series or multi-event splits via the `event` key) |
 | `tidal_comps.jl` | Doodson phases, lunar-to-solar conversion, named tidal constituents |
 | `wind_stress.jl` | Convert 10 m winds to stress components |
 | `wave_stats.jl` | `stats_skipnan`, `average_stats` — per-station wave statistics |

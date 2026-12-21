@@ -76,7 +76,7 @@ Rationale for 6 and 7:
 
 **Checkpoint 0:** decisions approved.
 
-## Phase 1: loading events (`src/data_loading.jl`)
+## Phase 1: loading events (`src/data_loading.jl`) — DONE, awaiting review
 
 1. Add `"event"` to `_FILE_ENTRY_KEYS`; in `_validate_file_entry` require it to be a
    non-empty `String`.

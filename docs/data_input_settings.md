@@ -8,7 +8,7 @@ and return input and target time series already separated per split.
 > Every input TOML must declare a top-level `format_version` (currently `2`); see
 > [Format versions](settings.md#format-versions). Each `[[data_settings.files]]`
 > entry accepts only the keys `path`, `format`, `split`, `variables`, and the
-> optional `locations`, `timerange`, `source` — unknown keys are rejected.
+> optional `locations`, `timerange`, `source`, `event` — unknown keys are rejected.
 
 
 ## Example: surge model
@@ -200,11 +200,97 @@ Dict{String, NamedTuple}(
 
 ---
 
+## Example: multiple events
+
+A split can hold several separate **events** (e.g. storms) instead of one continuous
+series. Give every file entry of the split an `event` id; entries sharing an id are
+one event. Events may have different lengths and need not be adjacent in time.
+
+### TOML
+
+```toml
+# Event "storm_a": two files, restricted to the same window
+[[data_settings.files]]
+  path      = "test_data/surge_schureman_2011.nc"
+  format    = "netcdf"
+  split     = "training"
+  event     = "storm_a"
+  timerange = ["2011-01-05", "2011-01-12"]
+  variables = ["surge"]
+
+[[data_settings.files]]
+  path      = "test_data/era5_wind_stress_2011_testing.jld2"
+  format    = "jld2"
+  split     = "training"
+  event     = "storm_a"
+  timerange = ["2011-01-05", "2011-01-12"]
+  variables = ["stress_x", "stress_y", "pressure"]
+
+# Event "storm_b": same variables, shorter window
+[[data_settings.files]]
+  path      = "test_data/surge_schureman_2011.nc"
+  format    = "netcdf"
+  split     = "training"
+  event     = "storm_b"
+  timerange = ["2011-03-01", "2011-03-04"]
+  variables = ["surge"]
+
+[[data_settings.files]]
+  path      = "test_data/era5_wind_stress_2011_testing.jld2"
+  format    = "jld2"
+  split     = "training"
+  event     = "storm_b"
+  timerange = ["2011-03-01", "2011-03-04"]
+  variables = ["stress_x", "stress_y", "pressure"]
+
+[data_settings.model_io]
+  input  = ["stress_x", "stress_y", "pressure"]
+  target = ["surge"]
+```
+
+### Result of `load_data(data_settings)`
+
+```julia
+Dict{String, NamedTuple}(
+  "training" => (
+    input     = [Dict("stress_x"=>TimeSeries, ...),   # event "storm_a"
+                 Dict("stress_x"=>TimeSeries, ...)],  # event "storm_b"
+    target    = [Dict("surge"=>TimeSeries),
+                 Dict("surge"=>TimeSeries)],
+    event_ids = ["storm_a", "storm_b"],               # same order as the vectors
+  ),
+)
+```
+
+Each event is an ordinary `Dict{String,TimeSeries}` with its own time intersection, so
+the same variable name (e.g. `"surge"`) appears in every event without colliding. The
+dict key is still the variable name; the event id lives in `event_ids`.
+
+Rules, all checked by `load_data`:
+- Within one split either every entry has an `event` or none does. A split without
+  `event` keeps the `(input=Dict, target=Dict)` result shown above, so both kinds can
+  coexist in one TOML (e.g. events for `"training"`, one continuous `"testing"` series).
+- An event id belongs to one split.
+- Every event provides all `model_io` variables, with the same location names in the
+  same order.
+- A variable provided by more than one file entry of the same split/event is an error
+  (use `as` to give each a distinct name); previously the later entry silently replaced
+  the earlier one.
+
+> Events are currently loaded only; model preprocessing, training and outputs for
+> event data are added in later steps (see `plan_events.md`).
+
+---
+
 ## Key design decisions
 
 **`files[].split`** — arbitrary label (`"training"`, `"testing"`, `"validation"`, …)
 used by the training script to select which entries to load.  Split membership is
 explicit per entry rather than implied by nesting.
+
+**`files[].event`** — optional non-empty string identifying an event within a split
+(see [Example: multiple events](#example-multiple-events)).  Entries with the same
+`event` are merged into one event.
 
 **`files[].timerange`** — optional two-element array of ISO-8601 strings.  When
 omitted, the full file is loaded.  Listing the same file twice with different
