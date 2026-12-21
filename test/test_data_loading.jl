@@ -1,6 +1,7 @@
 using Test
 using AIHydroPoints
 using Dates
+using NCDatasets
 
 const DATA_DIR = joinpath(@__DIR__, "..", "test_data")
 
@@ -372,6 +373,93 @@ const DATA_DIR = joinpath(@__DIR__, "..", "test_data")
                         entry(wind, "jld2", "training", ["stress_x"]; event="a",
                               timerange=["2011-06-01", "2011-09-01"])],
             "model_io" => io))
+    end
+
+    @testset "drop_missing_locations (netcdf with fill values)" begin
+        dir = joinpath(@isdefined(temp_dir) ? temp_dir : mktempdir(), "drop_missing")
+        mkpath(dir)
+        src = joinpath(DATA_DIR, "surge_schureman_2011.nc")
+        # stations 2 and 4 are missing at every time, station 3 only at the first times
+        full_missing = joinpath(dir, "surge_two_dead_stations.nc")
+        partly       = joinpath(dir, "surge_partly_missing.nc")
+        for path in (full_missing, partly)
+            cp(src, path; force=true)
+            chmod(path, 0o666)
+        end
+        NCDataset(full_missing, "a") do ds
+            n = size(ds["surge"], 2)
+            for r in (2, 4)
+                ds["surge"][r, :] = fill(missing, n)
+            end
+        end
+        NCDataset(partly, "a") do ds
+            ds["surge"][3, 1:10] = fill(missing, 10)
+        end
+        orig_ts = load_data(Dict{String,Any}(
+            "files" => [Dict("path" => src, "format" => "netcdf", "split" => "t",
+                             "variables" => ["surge"])],
+            "model_io" => Dict("input" => String[], "target" => ["surge"])))["t"].target["surge"]
+
+        entry(path; kwargs...) = merge(
+            Dict{String,Any}("path" => path, "format" => "netcdf", "split" => "t",
+                             "variables" => ["surge"]),
+            Dict{String,Any}(string(k) => v for (k, v) in kwargs))
+        io = Dict("input" => String[], "target" => ["surge"])
+        load(e...) = load_data(Dict{String,Any}("files" => collect(e), "model_io" => io))["t"]
+
+        # without the key the fill values make the conversion fail (as before)
+        @test_throws Exception load(entry(full_missing))
+
+        # with the key the all-missing stations are left out, the rest is unchanged
+        ts = load(entry(full_missing; drop_missing_locations=true)).target["surge"]
+        keep = [1, 3, 5]
+        @test get_names(ts) == get_names(orig_ts)[keep]
+        @test get_longitudes(ts) == get_longitudes(orig_ts)[keep]
+        @test get_latitudes(ts) == get_latitudes(orig_ts)[keep]
+        @test get_times(ts) == get_times(orig_ts)
+        @test get_values(ts) == get_values(orig_ts)[keep, :]
+        @test !any(isnan, get_values(ts))
+
+        # works together with the other filters, and with events
+        ts = load(entry(full_missing; drop_missing_locations=true,
+                        timerange=["2011-02-01", "2011-02-10"],
+                        locations=["HARLGN", "VLISSGN"])).target["surge"]
+        @test get_names(ts) == ["HARLGN", "VLISSGN"]
+        @test get_times(ts)[1] >= DateTime(2011, 2, 1)
+        d = load_data(Dict{String,Any}(
+            "files" => [entry(full_missing; drop_missing_locations=true, event="a",
+                              timerange=["2011-02-01", "2011-02-10"]),
+                        entry(full_missing; drop_missing_locations=true, event="b",
+                              timerange=["2011-05-01", "2011-05-04"])],
+            "model_io" => io))["t"]
+        @test d.event_ids == ["a", "b"]
+        @test all(get_names(e["surge"]) == get_names(orig_ts)[keep] for e in d.target)
+
+        # a station that is only partly missing is an error, not silently dropped
+        err = @test_throws ErrorException load(entry(partly; drop_missing_locations=true))
+        @test occursin("partly missing", err.value.msg)
+
+        # key validation: must be a Bool, and only for netcdf
+        @test_throws ErrorException load(entry(full_missing; drop_missing_locations="yes"))
+        @test_throws ErrorException load(
+            entry(joinpath(DATA_DIR, "era5_wind_stress_2011_testing.jld2");
+                  format="jld2", variables=["stress_x"], drop_missing_locations=true))
+        # false behaves like no key
+        @test get_names(load(entry(src; drop_missing_locations=false)).target["surge"]) ==
+              get_names(orig_ts)
+    end
+
+    @testset "padded station names are trimmed (netcdf)" begin
+        trim = AIHydroPoints._trim_location_names
+        padded = TimeSeries(randn(Float32, 2, 3), DateTime(2020, 1, 1) .+ Hour.(0:2),
+                            ["id_1" * " "^20, "id_2" * " "^20], [1.0, 2.0], [51.0, 52.0],
+                            "waterlevel", "test")
+        t = trim(padded)
+        @test get_names(t) == ["id_1", "id_2"]
+        @test get_values(t) == get_values(padded)
+        @test get_longitudes(t) == get_longitudes(padded)
+        # clean names: the very same object comes back
+        @test trim(t) === t
     end
 
 end

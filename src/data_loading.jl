@@ -66,7 +66,8 @@ end
 
 # Keys permitted in a `[[data_settings.files]]` entry.
 const _FILE_ENTRY_KEYS = Set(["path", "format", "split", "variables",
-                              "locations", "timerange", "source", "event"])
+                              "locations", "timerange", "source", "event",
+                              "drop_missing_locations"])
 
 function _validate_file_entry(entry::AbstractDict, i::Integer)
     for req in ("path", "format", "split", "variables")
@@ -82,6 +83,14 @@ function _validate_file_entry(entry::AbstractDict, i::Integer)
         (entry["event"] isa AbstractString && !isempty(entry["event"])) || error(
             "load_data: file entry #$i has an invalid \"event\"; " *
             "it must be a non-empty string.")
+    end
+    if haskey(entry, "drop_missing_locations")
+        entry["drop_missing_locations"] isa Bool || error(
+            "load_data: file entry #$i has an invalid \"drop_missing_locations\"; " *
+            "it must be true or false.")
+        entry["drop_missing_locations"] && entry["format"] != "netcdf" && error(
+            "load_data: file entry #$i sets \"drop_missing_locations\", which is only " *
+            "supported for format = \"netcdf\" (got \"$(entry["format"])\").")
     end
     return nothing
 end
@@ -135,8 +144,9 @@ function _load_entry!(flat::Dict{String,TimeSeries}, entry::Dict{String,Any}, ba
             _set_variable!(flat, as, ts isa TimeSeries ? ts : TimeSeries(ts), context)
         end
     else
+        drop_missing = get(entry, "drop_missing_locations", false)
         for (name, as) in variables
-            ts = _load_variable(format, path, name)
+            ts = _load_variable(format, path, name; drop_missing_locations=drop_missing)
             ts = _apply_filters(ts, entry)
             _set_variable!(flat, as, ts isa TimeSeries ? ts : TimeSeries(ts), context)
         end
@@ -227,13 +237,52 @@ function _parse_variables(variables::Vector)
     end
 end
 
-function _load_variable(format::String, path::String, varname::String)
+function _load_variable(format::String, path::String, varname::String;
+                        drop_missing_locations::Bool=false)
     if format == "netcdf"
-        return TimeSeries(NetCDFTimeSeries(path, varname))
+        ts = drop_missing_locations ? _load_netcdf_dropping_missing(path, varname) :
+                                      TimeSeries(NetCDFTimeSeries(path, varname))
+        return _trim_location_names(ts)
     elseif format == "jld2"
         return JLD2TimeSeries(path, varname=varname)
     else
         error("Unknown format: \"$format\". Supported: \"netcdf\", \"jld2\", \"noos\"")
+    end
+end
+
+# Fixed-width station names in NetCDF files can be padded with trailing whitespace
+# (e.g. 256 characters), which ends up in output file names. Returns `ts` itself when
+# no name needs trimming.
+function _trim_location_names(ts::TimeSeries)
+    names = get_names(ts)
+    trimmed = String.(rstrip.(names))
+    trimmed == names && return ts
+    return TimeSeries(get_values(ts), get_times(ts), trimmed, get_longitudes(ts),
+                      get_latitudes(ts), get_quantity(ts), get_source(ts))
+end
+
+# Read a NetCDF variable, leaving out the locations whose values are missing at every
+# time (equal to the file's fill value), which `TimeSeries(NetCDFTimeSeries(...))`
+# refuses to convert. A location that is only partly missing is an error.
+function _load_netcdf_dropping_missing(path::String, varname::String)
+    nts = NetCDFTimeSeries(path, varname)
+    try
+        raw      = nts.nc[nts.quantity][:, :]          # (locations, times), may hold `missing`
+        all_miss = vec(all(ismissing, raw; dims=2))
+        partial  = vec(any(ismissing, raw; dims=2)) .& .!all_miss
+        names    = get_names(nts)
+        any(partial) && error(
+            "load_data: variable \"$varname\" in $path has locations that are only partly " *
+            "missing, e.g. \"$(names[findfirst(partial)])\" ($(count(partial)) in total). " *
+            "\"drop_missing_locations\" only drops locations missing at every time.")
+        keep = findall(.!all_miss)
+        isempty(keep) && error(
+            "load_data: variable \"$varname\" in $path is missing at every location.")
+        return TimeSeries(Float32.(raw[keep, :]), get_times(nts), names[keep],
+                          get_longitudes(nts)[keep], get_latitudes(nts)[keep],
+                          get_quantity(nts), get_source(nts))
+    finally
+        close(nts.nc)
     end
 end
 

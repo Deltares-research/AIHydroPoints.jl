@@ -8,7 +8,8 @@ and return input and target time series already separated per split.
 > Every input TOML must declare a top-level `format_version` (currently `2`); see
 > [Format versions](settings.md#format-versions). Each `[[data_settings.files]]`
 > entry accepts only the keys `path`, `format`, `split`, `variables`, and the
-> optional `locations`, `timerange`, `source`, `event` — unknown keys are rejected.
+> optional `locations`, `timerange`, `source`, `event`, `drop_missing_locations` —
+> unknown keys are rejected.
 
 
 ## Example: surge model
@@ -308,6 +309,18 @@ windows out of a single source file.
 
 **`files[].locations`** — optional list of location names to load from the file.  When
 omitted, all locations in the file are loaded.
+
+**`files[].drop_missing_locations`** — optional `true`/`false` (default `false`), only for
+`format = "netcdf"`.  NetCDF values equal to the variable's fill value are read as
+`missing`, and a series with missing values cannot be loaded.  With
+`drop_missing_locations = true` the locations that are missing at **every** time (e.g.
+model output points that never produced data) are left out when reading; a location that
+is only partly missing is still an error.  Applied before `locations` and `timerange`.
+When events are loaded, the same locations must remain in every event.
+
+**NetCDF station names** — trailing whitespace of fixed-width station names (e.g. names
+padded to 256 characters) is removed when a NetCDF file is loaded, so names can be used
+in output file names.
 
 **`files[].path`** — relative to the directory containing the TOML file.
 Absolute paths are also accepted.  For `format = "noos"`, `path` is a directory

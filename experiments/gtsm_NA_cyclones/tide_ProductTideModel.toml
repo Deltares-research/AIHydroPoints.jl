@@ -1,0 +1,166 @@
+# AIHydroPoints run configuration -- full settings reference:
+# https://deltares-research.github.io/AIHydroPoints.jl/settings.html
+format_version = 2
+
+# ProductTideModel — trained on separate GTSM North Atlantic cyclone events
+#
+# Every event has its own data file. File entries that share an `event` id form one
+# event, and the training / validation / testing splits are made of different events
+# (see docs/data_input_settings.md#example-multiple-events). Events may differ in length
+# and need not be adjacent in time: the tide model takes its Doodson phases from the
+# absolute timestamps.
+#
+# BEFORE RUNNING, fill in the placeholders:
+#   - every `path = "<...>"`  : the data file of that event (relative to this TOML, or
+#                               absolute). On Windows write each backslash twice
+#                               ("p:\\dir\\file.nc"), use forward slashes
+#                               ("p:/dir/file.nc"), or use a single-quoted literal string
+#                               ('p:\dir\file.nc'): in a "..." string a single backslash
+#                               starts an escape sequence and is a TOML parse error.
+#   - `event`                 : an id per event. Use something meaningful (e.g. the
+#                               cyclone name); it ends up in output file names. Ids must
+#                               be unique, also across splits.
+#   - `format` / `variables`  : set for the file type. The defaults below assume NetCDF
+#                               with a variable called "waterlevel". For JLD2 use
+#                               format = "jld2" and e.g.
+#                               variables = [{name="values", as="waterlevel"}].
+#                               Use {name="<name in file>", as="waterlevel"} if the
+#                               variable has another name.
+#
+# Requirements on the data (checked by `load_data`):
+#   - all events have the same stations in the same order (select a common set with
+#     `locations = ["A", "B", ...]` on every entry if the files differ);
+#   - each event is a separate [[data_settings.files]] entry (or several entries with the
+#     same `event` id, if the variable is spread over several files).
+#
+# The GTSM files hold ~1550 stations, of which a fixed set (~240, GTSM points that never
+# produced output) has only fill values (-999) at every time. `drop_missing_locations =
+# true` leaves those stations out when reading the file (a station that is only partly
+# missing is an error), so that all ~1300 remaining stations are used. Trailing
+# whitespace in the fixed-width station names is removed.
+#
+# To add an event, copy one of the [[data_settings.files]] blocks of the split it belongs
+# to and give it a new `event` id and path. A split needs at least one event.
+#
+# Notes:
+#   - `validation_split` is not used: the validation data is the explicit "validation"
+#     split of whole events below.
+#   - `timerange` is not allowed in [[output_settings.outputs]] for an event split;
+#     outputs are written per event, with the event id appended to the entry name
+#     (e.g. stats_testing_<event>.csv, testing_<event>_stats/map_rmse.png).
+#     summary.toml gets the RMSE pooled over the events (rmse_testing) plus one per event.
+#
+# Usage:
+#   ../../bin/train tide_ProductTideModel.toml
+
+[run_info]
+runid       = "gtsm_NA_cyclones_tide"
+description = "ProductTideModel trained on separate GTSM North Atlantic cyclone events (own train / validation / test events)."
+
+[model_settings]
+model_name = "ProductTideModel"
+freqs      = ["SSA", "K1", "O1", "Q1", "P1", "M2", "S2", "N2", "K2", "H"]
+
+[model_settings.model_pars]
+nfeats  = 64
+nlayers = 4
+
+[train_settings]
+nepochs         = 20
+batch_size      = 64
+learning_rate   = 5.0e-3
+lr_decay_factor = 0.1
+lr_decay_epochs = 400
+early_stopping_epochs = 10
+
+[data_settings.model_io]
+input  = ["waterlevel"]
+target = ["waterlevel"]
+
+# ── Training events ───────────────────────────────────────────────────────────
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Sandy_2012\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations = true
+split     = "training"
+event     = "Sandy_2012"
+variables = ["waterlevel"]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Michael_2018\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations = true
+split     = "training"
+event     = "Michael_2018"
+variables = ["waterlevel"]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Katrina_2005\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations = true
+split     = "training"
+event     = "Katrina_2005"
+variables = ["waterlevel"]
+
+# ── Validation events ─────────────────────────────────────────────────────────
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Isabel_2003\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations = true
+split     = "validation"
+event     = "Isabel_2003"
+variables = ["waterlevel"]
+
+# ── Testing events ────────────────────────────────────────────────────────────
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Irene_2011\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations = true
+split     = "testing"
+event     = "Irene_2011"
+variables = ["waterlevel"]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Ida_2021\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations = true
+split     = "testing"
+event     = "Ida_2021"
+variables = ["waterlevel"]
+
+# ── Output (written per event) ────────────────────────────────────────────────
+# The model has ~1300 stations, so the per-station PNG outputs (plot_timeseries,
+# plot_scatter, plot_fft) are switched off: they would write one file per station per
+# event. Per-station statistics go to stats_<split>_<event>.csv, and plot_stats draws a
+# map of the per-station RMSE and bias (one PNG per statistic and event, in
+# <split>_<event>_stats/). Switch plots on for a subset by using a copy of this file
+# with fewer stations (`locations = [...]` on every entry).
+[output_settings]
+write_summary = true
+series_format = "netcdf"
+
+    [[output_settings.outputs]]
+    split        = "training"
+    write_stats  = true
+    plot_fft          = false
+    plot_scatter      = false
+    write_series = false
+    plot_timeseries   = false
+
+    [[output_settings.outputs]]
+    split        = "validation"
+    write_stats  = true
+    plot_stats   = true
+    plot_fft          = false
+    plot_scatter      = false
+    write_series = false
+    plot_timeseries   = false
+
+    [[output_settings.outputs]]
+    split        = "testing"
+    write_stats  = true
+    plot_stats   = true
+    plot_fft          = false
+    plot_scatter      = false
+    write_series = true
+    plot_timeseries   = false
