@@ -166,3 +166,76 @@ end
     load_params!(m2, fn)
     @test Flux.state(get_flux_model(m2)) == Flux.state(get_flux_model(m))
 end
+
+# ──────────────────────────────────────────────────────────────────────────────
+# events — Vector{Dict{String,TimeSeries}}
+# ──────────────────────────────────────────────────────────────────────────────
+
+"""Waterlevel event starting at `start` (events need not be adjacent in time)."""
+function prod_make_event(; ntimes, start, nstations=3,
+                          lons=[3.5, 4.1, 5.2], lats=[51.4, 51.9, 52.3])
+    times = collect(start .+ Hour.(0:ntimes-1))
+    ts = TimeSeries(randn(Float32, nstations, ntimes), times, ["p$i" for i in 1:nstations],
+                    lons, lats, "waterlevel", "test")
+    return Dict{String, TimeSeries}("waterlevel" => ts)
+end
+
+@testset "ProductTideModel events preprocess" begin
+    nstations = 3; freqs = ["M2","S2","K1"]; nfreqs = length(freqs)
+    m  = ProductTideModel(prod_make_settings(nstations=nstations, freqs=freqs))
+    n1 = 40; n2 = 25   # events of different length, months apart
+    ev1 = prod_make_event(ntimes=n1, start=DateTime(2020, 1, 1))
+    ev2 = prod_make_event(ntimes=n2, start=DateTime(2021, 6, 15, 12))
+    tg1 = prod_make_event(ntimes=n1, start=DateTime(2020, 1, 1))
+    tg2 = prod_make_event(ntimes=n2, start=DateTime(2021, 6, 15, 12))
+
+    x1, y1 = preprocess(m, ev1, tg1)
+    x2, y2 = preprocess(m, ev2, tg2)
+
+    @testset "one event equals the Dict path" begin
+        x, y = preprocess(m, [ev1], [tg1])
+        @test x == x1
+        @test y == y1
+    end
+
+    @testset "two events are the concatenation of the single events" begin
+        x, y = preprocess(m, [ev1, ev2], [tg1, tg2])
+        x_station, x_doodson = x
+        @test size(x_station) == (4, nstations, n1 + n2)
+        @test size(x_doodson) == (2 * nfreqs, n1 + n2)
+        @test size(y) == (nstations, n1 + n2)
+        @test x_station == cat(x1[1], x2[1]; dims=3)
+        @test x_doodson == hcat(x1[2], x2[2])
+        @test y == hcat(y1, y2)
+    end
+
+    @testset "Doodson phases follow the absolute time of each event" begin
+        x, _      = preprocess(m, [ev1, ev2], [tg1, tg2])
+        x_cont, _ = preprocess(m, prod_make_event(ntimes=n1 + n2, start=DateTime(2020, 1, 1)))
+        # event 1 starts where the contiguous series starts, so its phases agree;
+        # event 2 starts 1.5 years later, so its phases must not continue event 1
+        @test x[2][:, 1:n1] ≈ x_cont[2][:, 1:n1]
+        @test !(x[2][:, n1+1:end] ≈ x_cont[2][:, n1+1:end])
+    end
+
+    @testset "errors" begin
+        @test_throws ErrorException preprocess(m, [ev1, ev2], [tg1])
+    end
+end
+
+@testset "ProductTideModel events predict" begin
+    nstations = 3
+    m   = ProductTideModel(prod_make_settings(nstations=nstations))
+    ev1 = prod_make_event(ntimes=40, start=DateTime(2020, 1, 1))
+    ev2 = prod_make_event(ntimes=25, start=DateTime(2021, 6, 15, 12))
+
+    outputs = predict(m, [ev1, ev2])
+
+    @test outputs isa Vector{Dict{String, TimeSeries}}
+    @test length(outputs) == 2
+    @test size(outputs[1]["waterlevel"].values) == (nstations, 40)
+    @test size(outputs[2]["waterlevel"].values) == (nstations, 25)
+    @test get_times(outputs[2]["waterlevel"]) == get_times(ev2["waterlevel"])
+    @test outputs[1]["waterlevel"].values == predict(m, ev1)["waterlevel"].values
+    @test outputs[2]["waterlevel"].values == predict(m, ev2)["waterlevel"].values
+end

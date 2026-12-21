@@ -101,6 +101,49 @@ function predict(model::AbstractFluxModel, input::Dict{String, TimeSeries})
 end
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Events — a dataset of several separate periods
+# ──────────────────────────────────────────────────────────────────────────────
+
+# An event is an ordinary `Dict{String, TimeSeries}`; a dataset of events is a
+# `Vector` of them (see `load_data`, which returns such vectors for splits whose
+# file entries have an `event` key).
+const _EventData = Vector{<:Dict{String, TimeSeries}}
+
+"""
+    _event_ntimes(event::Dict{String, TimeSeries}) -> Int
+
+Number of time steps of an event (all its series share one time axis).
+"""
+_event_ntimes(event::Dict{String, TimeSeries}) = length(get_times(first(values(event))))
+
+"""
+    _event_min_ntimes(model::AbstractFluxModel) -> Int
+
+Fewest time steps an event needs to yield at least one sample: `nlags` for the
+lag-window models, 1 for models without a `"nlags"` setting (e.g. tide models).
+"""
+_event_min_ntimes(model::AbstractFluxModel) = get(get_settings(model), "nlags", 1)
+
+"""
+    predict(model::AbstractFluxModel, events::Vector{<:Dict{String, TimeSeries}})
+        -> Vector{Dict{String, TimeSeries}}
+
+Event form of `predict`: run the single-series `predict` on every event and return
+the outputs in the same order.  Windows are built inside each event, so none can
+cross an event boundary.  An event too short to give a sample (fewer than
+`nlags` time steps) is an error, so that the result stays aligned with `events`.
+"""
+function predict(model::AbstractFluxModel, events::_EventData)
+    nmin = _event_min_ntimes(model)
+    for (i, event) in enumerate(events)
+        _event_ntimes(event) >= nmin || error(
+            "predict: event $i has $(_event_ntimes(event)) time steps, fewer than the " *
+            "$nmin needed for one sample.")
+    end
+    return [predict(model, event) for event in events]
+end
+
+# ──────────────────────────────────────────────────────────────────────────────
 # train_model! — one generic loop for all AbstractFluxModel families
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -126,6 +169,53 @@ the validation split reuse the same values.
 function preprocess(model::AbstractFluxModel, input::Dict{String, TimeSeries},
                     target::Dict{String, TimeSeries})
     error("train-form preprocess(model, input, target) not implemented for $(typeof(model))")
+end
+
+"""
+    _cat_last(parts) -> Array or Tuple
+
+Concatenate per-event preprocess results along the last (batch-time / sample) axis.
+`parts` is a vector of arrays, or of equally long tuples of arrays (recursing into
+nested tuples, like the input tuple `x`).
+"""
+_cat_last(parts::AbstractVector{<:AbstractArray}) = cat(parts...; dims=ndims(first(parts)))
+_cat_last(parts::AbstractVector{<:Tuple}) =
+    ntuple(i -> _cat_last([p[i] for p in parts]), length(first(parts)))
+
+"""
+    preprocess(model, inputs::Vector{<:Dict{String, TimeSeries}},
+               targets::Vector{<:Dict{String, TimeSeries}}) -> (x::Tuple, y)
+
+Event form of the train-form `preprocess`: run the single-series train-form
+`preprocess` on every event and concatenate the samples along the last axis of
+every tensor in `x` and of `y`.  Samples are independent (each lag window is built
+inside one event), so events of different lengths need no padding and no window
+crosses an event boundary.
+
+An event with fewer time steps than the model needs for one sample (`nlags`) is
+skipped with a warning; it is an error if no event remains.
+
+Any train-time fitted state (e.g. Z-score statistics, stored in the model settings
+by the first call) is currently fitted on the first event only.
+"""
+function preprocess(model::AbstractFluxModel, inputs::_EventData, targets::_EventData)
+    length(inputs) == length(targets) || error(
+        "preprocess: got $(length(inputs)) input events but $(length(targets)) target events.")
+    isempty(inputs) && error("preprocess: no events given.")
+    nmin  = _event_min_ntimes(model)
+    parts = Tuple[]
+    for (i, (input, target)) in enumerate(zip(inputs, targets))
+        if _event_ntimes(input) < nmin
+            @warn "preprocess: skipping event $i, it has $(_event_ntimes(input)) time " *
+                  "steps, fewer than the $nmin needed for one sample."
+            continue
+        end
+        push!(parts, preprocess(model, input, target))
+    end
+    isempty(parts) && error("preprocess: no event has the $nmin time steps needed for one sample.")
+    x = _cat_last([p[1] for p in parts])
+    y = _cat_last([p[2] for p in parts])
+    return x, y
 end
 
 """

@@ -277,8 +277,9 @@ Rules, all checked by `load_data`:
   (use `as` to give each a distinct name); previously the later entry silently replaced
   the earlier one.
 
-> Events are currently loaded only; model preprocessing, training and outputs for
-> event data are added in later steps (see `plan_events.md`).
+> Events are loaded and can be preprocessed and predicted (`preprocess`/`predict` on a
+> `Vector` of event dicts, see [design.md](design.md#events-a-vector-of-series-dicts));
+> training and outputs for event data are added in later steps (see `plan_events.md`).
 
 ---
 

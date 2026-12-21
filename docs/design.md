@@ -78,6 +78,27 @@ the correct shape and metadata (times, station names, coordinates).
 `postprocess!` fills those matrices in-place — this avoids storing metadata as
 a side-effect on the model struct and keeps `TimeSeries` allocation in one place.
 
+### Events — a vector of series dicts
+
+A dataset of several separate periods (events) is a `Vector{Dict{String,TimeSeries}}`:
+each event is an ordinary `Dict` (key = variable name), see
+[Data input settings](data_input_settings.md#example-multiple-events). Two generic
+methods handle it without any change to the concrete models:
+
+- `predict(model, events)` runs the single-series `predict` per event and returns a
+  `Vector{Dict{String,TimeSeries}}` in the same order.
+- `preprocess(model, inputs, targets)` runs the single-series train-form `preprocess`
+  per event and concatenates the samples along the last axis of every tensor in `x`
+  and of `y` (`_cat_last`).
+
+Samples are independent — every lag window is built inside one event — so events of
+different lengths need no padding and no window crosses an event boundary. An event
+shorter than `nlags` is skipped with a warning in `preprocess` and is an error in
+`predict` (so the result stays aligned with `events`). Tide models have no lag windows
+and take their Doodson phases from the absolute timestamps, so events at arbitrary
+dates work. Train-time fitted state (the Z-score statistics of the interaction models)
+is currently fitted on the first event only.
+
 ### Tensor layout — per-model, not unified
 
 There is **no single imposed tensor shape** at this level (see

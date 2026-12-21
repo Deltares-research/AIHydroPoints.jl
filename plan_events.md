@@ -102,7 +102,7 @@ Rationale for 6 and 7:
 **Checkpoint 1:** `test_data_loading.jl` and the full suite green; nothing downstream
 uses events yet.
 
-## Phase 2: preprocess and predict on events
+## Phase 2: preprocess and predict on events — DONE, awaiting review
 
 All in `src/models/abstract_flux_model.jl`. Both pilot models use the *same* generic
 code, so no change in `AbstractSurgeModel.jl` or `AbstractTideModel.jl`.
