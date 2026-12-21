@@ -297,6 +297,20 @@ end
     @testset "errors" begin
         @test_throws ErrorException preprocess(m, [in1, in2], [tg1])
         @test_throws ErrorException preprocess(m, typeof(in1)[], typeof(tg1)[])
+
+        # events with the same stations in another order, or at other coordinates
+        ts = tg2["surge"]
+        reordered = Dict{String, TimeSeries}("surge" => TimeSeries(
+            get_values(ts), get_times(ts), reverse(get_names(ts)), reverse(get_longitudes(ts)),
+            reverse(get_latitudes(ts)), get_quantity(ts), get_source(ts)))
+        err = @test_throws ErrorException preprocess(m, [in1, in2], [tg1, reordered])
+        @test occursin("different order", err.value.msg)
+        @test occursin("event 2", err.value.msg)
+        moved = Dict{String, TimeSeries}("surge" => TimeSeries(
+            get_values(ts), get_times(ts), get_names(ts), get_longitudes(ts) .+ 1.0,
+            get_latitudes(ts), get_quantity(ts), get_source(ts)))
+        err = @test_throws ErrorException preprocess(m, [in1, in2], [tg1, moved])
+        @test occursin("other coordinates", err.value.msg)
     end
 end
 

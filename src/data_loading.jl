@@ -179,6 +179,8 @@ function _select_model_io(flat::Dict{String,TimeSeries}, input_vars, target_vars
 end
 
 # Load every event of one split. Entries sharing an "event" id form one event.
+# Each event is checked against the first one right after it is loaded, so a mismatch
+# is reported before the remaining (possibly large) files are read.
 function _load_event_split(entries, split::AbstractString, input_vars, target_vars,
                            base_dir::String)
     event_ids = unique(String(e["event"]) for e in entries)
@@ -186,34 +188,74 @@ function _load_event_split(entries, split::AbstractString, input_vars, target_va
     targets = Vector{Dict{String,TimeSeries}}()
     for id in event_ids
         context = "event \"$id\" of split \"$split\""
+        event_entries = filter(e -> e["event"] == id, entries)
         flat = Dict{String, TimeSeries}()
-        for entry in filter(e -> e["event"] == id, entries)
+        for entry in event_entries
             _load_entry!(flat, entry, base_dir, context)
         end
         flat = _intersect_times(flat, context)
         input, target = _select_model_io(flat, input_vars, target_vars, context)
+        if !isempty(inputs)
+            files = join(("\"$(e["path"])\"" for e in event_entries), ", ")
+            loc = "$context (file$(length(event_entries) > 1 ? "s" : ""): $files)"
+            for (role, ref, new) in (("input", first(inputs), input),
+                                     ("target", first(targets), target))
+                for (k, ts) in new
+                    problem = _location_mismatch(ts, ref[k])
+                    isnothing(problem) || error(
+                        "load_data: $role variable \"$k\" in $loc has different " *
+                        "locations than in event \"$(first(event_ids))\": $problem. " *
+                        _EVENT_LOCATIONS_HINT)
+                end
+            end
+        end
         push!(inputs, input)
         push!(targets, target)
     end
-    _check_event_consistency(inputs, targets, event_ids, split)
     return (input=inputs, target=targets, event_ids=event_ids)
 end
 
-# Models need a fixed variable set and location order across events.
-function _check_event_consistency(inputs, targets, event_ids, split::AbstractString)
-    for (role, dicts) in (("input", inputs), ("target", targets))
-        ref = first(dicts)
-        for (id, d) in zip(event_ids, dicts)
-            for (k, ts) in d
-                get_names(ts) == get_names(ref[k]) || error(
-                    "load_data: $role variable \"$k\" in event \"$id\" of split \"$split\" " *
-                    "has different locations than in event \"$(first(event_ids))\": " *
-                    "$(get_names(ts)) vs $(get_names(ref[k])). All events must have the " *
-                    "same location names in the same order.")
-            end
+const _EVENT_LOCATIONS_HINT =
+    "All events must have the same locations (names and coordinates) in the same order; " *
+    "select a common set in a fixed order with `locations = [...]` on every file entry."
+
+# First few elements of `v` for an error message, e.g. `"a", "b", "c" (and 12 more)`.
+function _preview(v::AbstractVector, n::Integer=3)
+    shown = join(("\"$x\"" for x in first(v, n)), ", ")
+    return length(v) > n ? "$shown (and $(length(v) - n) more)" : shown
+end
+
+"""
+    _location_mismatch(ts::TimeSeries, ref::TimeSeries) -> Union{Nothing,String}
+
+Describe, in a short sentence, how the locations of `ts` differ from those of `ref`
+(different count, missing or extra names, the same names in another order, or the same
+names at other coordinates), or `nothing` when they are the same locations in the same
+order.  Never lists more than a few names, so it stays readable for thousands of
+stations.  Coordinates are compared to within `1e-4` degrees.
+"""
+function _location_mismatch(ts::TimeSeries, ref::TimeSeries)
+    names, ref_names = get_names(ts), get_names(ref)
+    if names != ref_names
+        missing_names = setdiff(ref_names, names)
+        extra_names   = setdiff(names, ref_names)
+        if isempty(missing_names) && isempty(extra_names) && length(names) == length(ref_names)
+            i = findfirst(names .!= ref_names)
+            return "the same $(length(names)) locations in a different order (first " *
+                   "difference at position $i: \"$(names[i])\" vs \"$(ref_names[i])\")"
         end
+        problem = "$(length(names)) locations instead of $(length(ref_names))"
+        isempty(missing_names) || (problem *= "; missing: " * _preview(missing_names))
+        isempty(extra_names)   || (problem *= "; not in the first event: " * _preview(extra_names))
+        return problem
     end
-    return nothing
+    moved = findall(.!(isapprox.(get_longitudes(ts), get_longitudes(ref); atol=1e-4) .&
+                       isapprox.(get_latitudes(ts),  get_latitudes(ref);  atol=1e-4)))
+    isempty(moved) && return nothing
+    i = first(moved)
+    return "$(length(moved)) of the $(length(names)) locations have other coordinates, " *
+           "e.g. \"$(names[i])\" at ($(get_longitudes(ts)[i]), $(get_latitudes(ts)[i])) " *
+           "instead of ($(get_longitudes(ref)[i]), $(get_latitudes(ref)[i]))"
 end
 
 function _apply_filters(ts, entry::Dict{String,Any})

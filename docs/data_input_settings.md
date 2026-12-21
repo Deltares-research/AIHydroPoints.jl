@@ -272,8 +272,13 @@ Rules, all checked by `load_data`:
   `event` keeps the `(input=Dict, target=Dict)` result shown above, so both kinds can
   coexist in one TOML (e.g. events for `"training"`, one continuous `"testing"` series).
 - An event id belongs to one split.
-- Every event provides all `model_io` variables, with the same location names in the
-  same order.
+- Every event provides all `model_io` variables, with the same locations in the same
+  order. "Same" means the same names and the same coordinates (to within 1e-4 degrees).
+  Each event is checked against the first one as soon as it is loaded, so a mismatch is
+  reported before the remaining files are read. The error names the event and its file(s)
+  and describes the difference briefly (a different count with a few missing or extra
+  names, the same names in another order, or other coordinates). Select a common set in a
+  fixed order with `locations = [...]` on every file entry to fix it.
 - A variable provided by more than one file entry of the same split/event is an error
   (use `as` to give each a distinct name); previously the later entry silently replaced
   the earlier one.

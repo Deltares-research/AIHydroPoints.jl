@@ -195,10 +195,10 @@ function _check_event_series(events::_EventData, role::AbstractString)
             "preprocess: $role event $i has variables $(sort(collect(keys(event)))) " *
             "but event 1 has $(sort(collect(keys(ref)))).")
         for (k, ts) in event
-            get_names(ts) == get_names(ref[k]) || error(
-                "preprocess: $role variable \"$k\" of event $i has locations " *
-                "$(get_names(ts)) but event 1 has $(get_names(ref[k])). All events must " *
-                "have the same location names in the same order.")
+            problem = _location_mismatch(ts, ref[k])
+            isnothing(problem) || error(
+                "preprocess: $role variable \"$k\" of event $i has different locations " *
+                "than event 1: $problem. " * _EVENT_LOCATIONS_HINT)
         end
     end
     return nothing

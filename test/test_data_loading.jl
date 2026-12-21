@@ -449,6 +449,100 @@ const DATA_DIR = joinpath(@__DIR__, "..", "test_data")
               get_names(orig_ts)
     end
 
+    @testset "events: stations must match across events" begin
+        surge = joinpath(DATA_DIR, "surge_schureman_2011.nc")
+        wind  = joinpath(DATA_DIR, "era5_wind_stress_2011_testing.jld2")
+        io = Dict("input" => ["stress_x"], "target" => ["surge"])
+        entry(path, fmt, vars, id; kwargs...) = merge(
+            Dict{String,Any}("path" => path, "format" => fmt, "split" => "training",
+                             "variables" => vars, "event" => id),
+            Dict{String,Any}(string(k) => v for (k, v) in kwargs))
+        message(files) = try
+            load_data(Dict{String,Any}("files" => files, "model_io" => io)); "NO ERROR"
+        catch err
+            err isa ErrorException ? err.msg : rethrow()
+        end
+
+        # same stations, other order
+        msg = message([entry(surge, "netcdf", ["surge"], "a"; locations=["VLISSGN", "HOEKVHLD"]),
+                       entry(wind, "jld2", ["stress_x"], "a"),
+                       entry(surge, "netcdf", ["surge"], "b"; locations=["HOEKVHLD", "VLISSGN"]),
+                       entry(wind, "jld2", ["stress_x"], "b")])
+        @test occursin("different order", msg)
+        @test occursin("position 1", msg) && occursin("HOEKVHLD", msg)
+        @test occursin("event \"b\"", msg)
+        @test occursin("surge_schureman_2011.nc", msg)       # names the offending file
+        @test occursin("`locations = [...]`", msg)           # says how to fix it
+
+        # a station missing from the second event
+        msg = message([entry(surge, "netcdf", ["surge"], "a"; locations=["VLISSGN", "HOEKVHLD"]),
+                       entry(wind, "jld2", ["stress_x"], "a"),
+                       entry(surge, "netcdf", ["surge"], "b"; locations=["VLISSGN"]),
+                       entry(wind, "jld2", ["stress_x"], "b")])
+        @test occursin("1 locations instead of 2", msg)
+        @test occursin("missing: \"HOEKVHLD\"", msg)
+
+        # an extra station in the second event
+        msg = message([entry(surge, "netcdf", ["surge"], "a"; locations=["VLISSGN"]),
+                       entry(wind, "jld2", ["stress_x"], "a"),
+                       entry(surge, "netcdf", ["surge"], "b"; locations=["VLISSGN", "HOEKVHLD"]),
+                       entry(wind, "jld2", ["stress_x"], "b")])
+        @test occursin("not in the first event: \"HOEKVHLD\"", msg)
+
+        # fails as soon as the mismatching event is loaded: the third event's file does
+        # not exist, but the error is about event "b"
+        msg = message([entry(surge, "netcdf", ["surge"], "a"; locations=["VLISSGN", "HOEKVHLD"]),
+                       entry(wind, "jld2", ["stress_x"], "a"),
+                       entry(surge, "netcdf", ["surge"], "b"; locations=["HOEKVHLD", "VLISSGN"]),
+                       entry(wind, "jld2", ["stress_x"], "b"),
+                       entry(joinpath(DATA_DIR, "does_not_exist.nc"), "netcdf", ["surge"], "c")])
+        @test occursin("event \"b\"", msg) && occursin("different order", msg)
+        @test !occursin("does not exist", msg)
+
+        # same names at other coordinates (a station that moved in the second file)
+        dir = joinpath(@isdefined(temp_dir) ? temp_dir : mktempdir(), "moved_station")
+        mkpath(dir)
+        moved = joinpath(dir, "surge_moved_station.nc")
+        cp(surge, moved; force=true)
+        chmod(moved, 0o666)
+        NCDataset(moved, "a") do ds
+            ds["station_x_coordinate"][2] = ds["station_x_coordinate"][2] + 1.0
+        end
+        msg = message([entry(surge, "netcdf", ["surge"], "a"),
+                       entry(wind, "jld2", ["stress_x"], "a"),
+                       entry(moved, "netcdf", ["surge"], "b"),
+                       entry(wind, "jld2", ["stress_x"], "b")])
+        @test occursin("other coordinates", msg) && occursin("1 of the 5", msg)
+        @test occursin("HOEKVHLD", msg)
+        # identical files are accepted
+        @test message([entry(surge, "netcdf", ["surge"], "a"), entry(wind, "jld2", ["stress_x"], "a"),
+                       entry(surge, "netcdf", ["surge"], "b"), entry(wind, "jld2", ["stress_x"], "b")]) == "NO ERROR"
+    end
+
+    @testset "_location_mismatch: concise for thousands of stations" begin
+        mismatch = AIHydroPoints._location_mismatch
+        mk(names; lon=Float64.(1:length(names))) = TimeSeries(
+            zeros(Float32, length(names), 2), [DateTime(2020), DateTime(2020, 1, 2)],
+            names, lon, zeros(length(names)), "q", "s")
+        names = ["id_coast_glob_$(10000 + i)" for i in 1:1500]
+        ref = mk(names)
+        @test isnothing(mismatch(ref, ref))
+        # coordinates within the tolerance are the same station
+        @test isnothing(mismatch(mk(names; lon=Float64.(1:1500) .+ 1e-6), ref))
+        # 300 stations missing and 5 extra: the message stays short and shows a few names
+        other = mk(vcat(names[1:1200], ["extra_$i" for i in 1:5]))
+        msg = mismatch(other, ref)
+        @test occursin("1205 locations instead of 1500", msg)
+        @test occursin("(and 297 more)", msg) && occursin("(and 2 more)", msg)
+        @test length(msg) < 400
+        # reversed order
+        msg = mismatch(mk(reverse(names)), ref)
+        @test occursin("different order", msg) && length(msg) < 300
+        # moved stations
+        msg = mismatch(mk(names; lon=Float64.(1:1500) .+ (1:1500 .<= 10)), ref)
+        @test occursin("10 of the 1500", msg)
+    end
+
     @testset "padded station names are trimmed (netcdf)" begin
         trim = AIHydroPoints._trim_location_names
         padded = TimeSeries(randn(Float32, 2, 3), DateTime(2020, 1, 1) .+ Hour.(0:2),

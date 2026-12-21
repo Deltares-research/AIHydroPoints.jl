@@ -27,9 +27,11 @@ format_version = 2
 #                               Use {name="<name in file>", as="waterlevel"} if the
 #                               variable has another name.
 #
-# Requirements on the data (checked by `load_data`):
-#   - all events have the same stations in the same order (select a common set with
-#     `locations = ["A", "B", ...]` on every entry if the files differ);
+# Requirements on the data (checked by `load_data`, which stops at the first event whose
+# stations differ from those of the first event and says how):
+#   - all events have the same stations (names and coordinates) in the same order
+#     (select a common set in a fixed order with `locations = ["A", "B", ...]` on every
+#     entry if the files differ);
 #   - each event is a separate [[data_settings.files]] entry (or several entries with the
 #     same `event` id, if the variable is spread over several files).
 #
