@@ -104,10 +104,14 @@ end
 # Events — a dataset of several separate periods
 # ──────────────────────────────────────────────────────────────────────────────
 
-# An event is an ordinary `Dict{String, TimeSeries}`; a dataset of events is a
-# `Vector` of them (see `load_data`, which returns such vectors for splits whose
-# file entries have an `event` key).
-const _EventData = Vector{<:Dict{String, TimeSeries}}
+# `_EventData` (a vector of per-event dicts) is defined in data_loading.jl.
+
+# Either one continuous series dict or a vector of event dicts.
+const _SeriesData = Union{Dict{String, TimeSeries}, _EventData}
+
+# The first series dict of `data`: itself for a single series, event 1 for events.
+_first_event(data::Dict{String, TimeSeries}) = data
+_first_event(data::_EventData) = first(data)
 
 """
     _event_ntimes(event::Dict{String, TimeSeries}) -> Int
@@ -172,6 +176,29 @@ function preprocess(model::AbstractFluxModel, input::Dict{String, TimeSeries},
 end
 
 """
+    _check_event_series(events, role)
+
+Error unless every event has the same variables and the same location names (in the
+same order) as event 1.  `load_data` already guarantees this; the check protects
+callers that build the event vectors themselves.
+"""
+function _check_event_series(events::_EventData, role::AbstractString)
+    ref = first(events)
+    for (i, event) in enumerate(events)
+        Set(keys(event)) == Set(keys(ref)) || error(
+            "preprocess: $role event $i has variables $(sort(collect(keys(event)))) " *
+            "but event 1 has $(sort(collect(keys(ref)))).")
+        for (k, ts) in event
+            get_names(ts) == get_names(ref[k]) || error(
+                "preprocess: $role variable \"$k\" of event $i has locations " *
+                "$(get_names(ts)) but event 1 has $(get_names(ref[k])). All events must " *
+                "have the same location names in the same order.")
+        end
+    end
+    return nothing
+end
+
+"""
     _cat_last(parts) -> Array or Tuple
 
 Concatenate per-event preprocess results along the last (batch-time / sample) axis.
@@ -202,6 +229,8 @@ function preprocess(model::AbstractFluxModel, inputs::_EventData, targets::_Even
     length(inputs) == length(targets) || error(
         "preprocess: got $(length(inputs)) input events but $(length(targets)) target events.")
     isempty(inputs) && error("preprocess: no events given.")
+    _check_event_series(inputs,  "input")
+    _check_event_series(targets, "target")
     nmin  = _event_min_ntimes(model)
     parts = Tuple[]
     for (i, (input, target)) in enumerate(zip(inputs, targets))
@@ -216,6 +245,33 @@ function preprocess(model::AbstractFluxModel, inputs::_EventData, targets::_Even
     x = _cat_last([p[1] for p in parts])
     y = _cat_last([p[2] for p in parts])
     return x, y
+end
+
+"""
+    _split_validation_events(input, target, frac)
+        -> (train_input, train_target, val_input, val_target)
+
+Hold out validation data **by event**, before preprocessing: the last
+`ceil(frac * nevents)` events (at least one, always leaving at least one training
+event) become the validation set.  Splitting after preprocessing would cut an event
+in two and, because neighbouring lag windows overlap, leak training samples into
+validation.
+
+For a single series, for `frac <= 0`, or for a single event, nothing is split and
+`val_input`/`val_target` are `nothing`; `train_model!` then falls back to holding out
+the tail of the samples.
+"""
+_split_validation_events(input::Dict{String, TimeSeries}, target::Dict{String, TimeSeries},
+                         frac::Real) = (input, target, nothing, nothing)
+
+function _split_validation_events(input::_EventData, target::_EventData, frac::Real)
+    length(input) == length(target) || error(
+        "train_model!: got $(length(input)) input events but $(length(target)) target events.")
+    n = length(input)
+    (frac <= 0 || n < 2) && return (input, target, nothing, nothing)
+    n_val   = clamp(ceil(Int, frac * n), 1, n - 1)
+    n_train = n - n_val
+    return (input[1:n_train], target[1:n_train], input[n_train+1:end], target[n_train+1:end])
 end
 
 """
@@ -252,21 +308,64 @@ weights rather than whatever the final epoch happened to be — the two can
 differ substantially when training doesn't converge monotonically. With no
 validation data, or no `model_dir`, there is no persisted "best" to reload
 and `model` is left at its final-epoch state, as before.
+
+For several separate periods use the event form (vectors of dicts), see
+`train_model!(model, train_settings, inputs::Vector, targets::Vector)`.
 """
 function train_model!(model::AbstractFluxModel, train_settings::TrainingSettings,
                       input::Dict{String, TimeSeries}, target::Dict{String, TimeSeries};
-                      val_input::Union{Dict{String,TimeSeries},Nothing}  = nothing,
-                      val_target::Union{Dict{String,TimeSeries},Nothing} = nothing)
+                      val_input::Union{_SeriesData,Nothing}  = nothing,
+                      val_target::Union{_SeriesData,Nothing} = nothing)
+    return _train_model!(model, train_settings, input, target, val_input, val_target)
+end
+
+"""
+    train_model!(model::AbstractFluxModel, train_settings::TrainingSettings,
+                 inputs::Vector{<:Dict{String, TimeSeries}},
+                 targets::Vector{<:Dict{String, TimeSeries}};
+                 val_input=nothing, val_target=nothing)
+        -> (Vector{Float32}, Vector{Float32})
+
+Event form of `train_model!` (one `Dict{String, TimeSeries}` per event, see
+`load_data`).  The samples of all events are concatenated for training, see the
+event form of `preprocess`.
+
+With `validation_split > 0` and no explicit `val_input`/`val_target`, whole events
+are held out for validation (the last `ceil(validation_split * nevents)`, see
+`_split_validation_events`) before preprocessing, instead of the tail of the samples.
+With a single event it falls back to the sample tail.  Explicit validation data (a
+dict or a vector of events) takes priority.  Everything else works as for a single
+series; the output metadata comes from the first event.
+"""
+function train_model!(model::AbstractFluxModel, train_settings::TrainingSettings,
+                      input::_EventData, target::_EventData;
+                      val_input::Union{_SeriesData,Nothing}  = nothing,
+                      val_target::Union{_SeriesData,Nothing} = nothing)
+    return _train_model!(model, train_settings, input, target, val_input, val_target)
+end
+
+# Shared implementation of both `train_model!` forms (single series and events).
+function _train_model!(model::AbstractFluxModel, train_settings::TrainingSettings,
+                       input::_SeriesData, target::_SeriesData,
+                       val_input::Union{_SeriesData,Nothing},
+                       val_target::Union{_SeriesData,Nothing})
 
     settings = get_settings(model)
 
     # Populate output metadata from target if not yet present
     if !haskey(settings, "out_names")
-        ts_ref = first(values(target))
+        ts_ref = first(values(_first_event(target)))
         settings["out_names"]    = get_names(ts_ref)
         settings["out_lons"]     = Float64.(get_longitudes(ts_ref))
         settings["out_lats"]     = Float64.(get_latitudes(ts_ref))
         settings["out_quantity"] = get_quantity(ts_ref)
+    end
+
+    # Events: hold out whole events for validation BEFORE preprocessing (no-op for a
+    # single series or when explicit validation data is given).
+    if isnothing(val_input)
+        input, target, val_input, val_target =
+            _split_validation_events(input, target, train_settings.validation_split)
     end
 
     # Build train tensors (per-family train-form preprocess). y is 2-D with the
@@ -622,6 +721,9 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
     for entry in outputs
         split = entry["split"]
         haskey(data, split) || continue
+        data[split].input isa _EventData && error(
+            "write_outputs: split \"$split\" holds events; outputs for event data are " *
+            "not supported yet. Remove \"$split\" from [[output_settings.outputs]].")
 
         name      = get(entry, "name",      split)
         timerange = get(entry, "timerange", nothing)

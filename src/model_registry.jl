@@ -53,6 +53,9 @@ Must be called after `validate_and_augment_settings!` so that location metadata
 create_model(ms::Dict, train_input::Dict{String,TimeSeries}) =
     create_model(get_model_type(ms), ms, train_input)
 
+# Events: the models are built from settings, so the first event stands in for the series.
+create_model(ms::Dict, train_input::_EventData) = create_model(ms, first(train_input))
+
 create_model(::Type{LinearSurgeModel},    ms, _) = LinearSurgeModel(ms)
 create_model(::Type{ConvSurgeModel},      ms, _) = ConvSurgeModel(ms)
 create_model(::Type{DenseSurgeModel},     ms, _) = DenseSurgeModel(ms)

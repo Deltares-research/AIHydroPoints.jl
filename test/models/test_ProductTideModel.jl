@@ -239,3 +239,32 @@ end
     @test outputs[1]["waterlevel"].values == predict(m, ev1)["waterlevel"].values
     @test outputs[2]["waterlevel"].values == predict(m, ev2)["waterlevel"].values
 end
+
+@testset "ProductTideModel events train_model!" begin
+    nstations = 3; freqs = ["M2","S2","K1"]
+    starts = (DateTime(2020, 1, 1), DateTime(2020, 6, 1), DateTime(2021, 2, 1))
+    ntimes = (60, 40, 50)
+    evs = [prod_make_event(ntimes=n, start=s) for (n, s) in zip(ntimes, starts)]
+    tgs = [prod_make_event(ntimes=n, start=s) for (n, s) in zip(ntimes, starts)]
+    new_model() = ProductTideModel(Dict{String, Any}(
+        "freqs" => freqs, "model_pars" => Dict{String, Any}("nfeats" => 8, "nlayers" => 2)))
+
+    # without validation
+    m = new_model()
+    ts = TrainingSettings(nepochs=3, batch_size=16, learning_rate=1e-3)
+    train_losses, val_losses = train_model!(m, ts, evs, tgs)
+    @test length(train_losses) == 3
+    @test all(isfinite, train_losses)
+    @test isempty(val_losses)
+    @test m.settings["out_names"] == get_names(tgs[1]["waterlevel"])
+
+    # validation_split holds out whole events (0.3 * 3 -> one event)
+    m2 = new_model()
+    ts_val = TrainingSettings(nepochs=3, batch_size=16, learning_rate=1e-3, validation_split=0.3)
+    train_losses, val_losses = train_model!(m2, ts_val, evs, tgs)
+    @test length(val_losses) == 3
+    @test all(isfinite, val_losses)
+
+    outputs = predict(m2, evs)
+    @test [size(o["waterlevel"].values, 2) for o in outputs] == collect(ntimes)
+end

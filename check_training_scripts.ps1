@@ -73,14 +73,16 @@ function Invoke-JobGroup {
 
 # ── Jobs ───────────────────────────────────────────────────────────────────────
 Invoke-JobGroup @(
-    @{ Label = "train LinearSurgeModel";       Command = "bin\train.bat examples\LinearSurgeModel.toml" }
-    @{ Label = "train ConvSurgeModel";          Command = "bin\train.bat examples\ConvSurgeModel.toml" }
-    @{ Label = "train AttentionSurgeModel";     Command = "bin\train.bat examples\AttentionSurgeModel.toml" }
-    @{ Label = "train DeepONetTideModel";       Command = "bin\train.bat examples\DeepONetTideModel.toml" }
-    @{ Label = "train ProductTideModel";        Command = "bin\train.bat examples\ProductTideModel.toml" }
-    @{ Label = "train ConvWaveModel";           Command = "bin\train.bat examples\ConvWaveModel.toml" }
-    @{ Label = "train DeepONetWaveModel";       Command = "bin\train.bat examples\DeepONetWaveModel.toml" }
-    @{ Label = "train ConvInteractionModel";    Command = "bin\train.bat examples\ConvInteractionModel.toml" }
+    @{ Label = "train LinearSurgeModel";       Command = "bin\train.bat examples\LinearSurgeModel.toml --overwrite" }
+    @{ Label = "train ConvSurgeModel";          Command = "bin\train.bat examples\ConvSurgeModel.toml --overwrite" }
+    @{ Label = "train AttentionSurgeModel";     Command = "bin\train.bat examples\AttentionSurgeModel.toml --overwrite" }
+    @{ Label = "train DeepONetTideModel";       Command = "bin\train.bat examples\DeepONetTideModel.toml --overwrite" }
+    @{ Label = "train ProductTideModel";        Command = "bin\train.bat examples\ProductTideModel.toml --overwrite" }
+    @{ Label = "train ConvWaveModel";           Command = "bin\train.bat examples\ConvWaveModel.toml --overwrite" }
+    @{ Label = "train DeepONetWaveModel";       Command = "bin\train.bat examples\DeepONetWaveModel.toml --overwrite" }
+    @{ Label = "train ConvInteractionModel";    Command = "bin\train.bat examples\ConvInteractionModel.toml --overwrite" }
+    @{ Label = "train LinearSurgeModel events"; Command = "bin\train.bat examples\LinearSurgeModel_events.toml --overwrite" }
+    @{ Label = "train ProductTideModel events"; Command = "bin\train.bat examples\ProductTideModel_events.toml --overwrite" }
 )
 
 Invoke-JobGroup @(

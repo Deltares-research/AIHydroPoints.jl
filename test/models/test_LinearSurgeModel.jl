@@ -320,3 +320,34 @@ end
     err = @test_throws ErrorException predict(m, [in1, in_short])
     @test occursin("event 2", err.value.msg)
 end
+
+@testset "LinearSurgeModel events train_model!" begin
+    nwind = 3; nstations = 2; nlags = 4
+    settings = Dict{String, Any}("nlocations_output" => nstations,
+                                 "nlocations_input" => nwind, "nlags" => nlags)
+    m  = LinearSurgeModel(settings)
+    ins = [make_surge_input(nwind=nwind, ntimes=n) for n in (50, 40, 30)]
+    tgs = [make_surge_target(nstations=nstations, ntimes=n) for n in (50, 40, 30)]
+
+    # without validation
+    ts = TrainingSettings(nepochs=3, batch_size=16, learning_rate=1e-3)
+    train_losses, val_losses = train_model!(m, ts, ins, tgs)
+    @test length(train_losses) == 3
+    @test all(isfinite, train_losses)
+    @test isempty(val_losses)
+    @test m.settings["out_names"] == get_names(tgs[1]["surge"])
+
+    # validation_split holds out whole events (last of three -> one event)
+    m2 = LinearSurgeModel(Dict{String, Any}("nlocations_output" => nstations,
+                                            "nlocations_input" => nwind, "nlags" => nlags))
+    ts_val = TrainingSettings(nepochs=3, batch_size=16, learning_rate=1e-3, validation_split=0.3)
+    train_losses, val_losses = train_model!(m2, ts_val, ins, tgs)
+    @test length(train_losses) == 3
+    @test length(val_losses) == 3
+    @test all(isfinite, val_losses)
+
+    # a trained model predicts every event
+    outputs = predict(m2, ins)
+    @test length(outputs) == 3
+    @test size(outputs[3]["surge"].values, 2) == 30 - nlags + 1
+end

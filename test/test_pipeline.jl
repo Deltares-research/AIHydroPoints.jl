@@ -57,3 +57,35 @@ model_dir    = joinpath(examples_dir, "training_output", "example_LinearSurgeMod
     end
 
 end
+
+@testset "train pipeline with events (LinearSurgeModel)" begin
+    events_toml = joinpath(examples_dir, "LinearSurgeModel_events.toml")
+    events_dir  = joinpath(examples_dir, "training_output", "example_events_LinearSurgeModel")
+
+    train(events_toml; on_existing_run=:overwrite)
+
+    @test isfile(joinpath(events_dir, "params.jld2"))
+    @test isfile(joinpath(events_dir, "model_settings.toml"))
+    @test isfile(joinpath(events_dir, "run_settings.toml"))
+    # validation_split holds out the last of the four events, so validation losses exist
+    losses = readlines(joinpath(events_dir, "losses.csv"))
+    @test occursin("val_rmse", losses[1])
+    @test length(losses) > 1
+    # the testing split is one continuous series, so its outputs are written
+    @test isfile(joinpath(events_dir, "stats_testing.csv"))
+    summary = toml_read(joinpath(events_dir, "summary.toml"))
+    @test haskey(summary, "rmse_testing")
+end
+
+@testset "write_outputs rejects event splits (until supported)" begin
+    m = LinearSurgeModel(Dict{String,Any}("nlocations_output" => 1, "nlocations_input" => 1,
+                                          "nlags" => 2, "model_dir" => temp_dir))
+    data = Dict{String,NamedTuple}("training" => (
+        input     = Dict{String,TimeSeries}[],
+        target    = Dict{String,TimeSeries}[],
+        event_ids = String[]))
+    all_settings = Dict{String,Any}("output_settings" => Dict{String,Any}(
+        "write_summary" => false, "outputs" => [Dict{String,Any}("split" => "training")]))
+    err = @test_throws ErrorException write_outputs(m, data, all_settings)
+    @test occursin("holds events", err.value.msg)
+end

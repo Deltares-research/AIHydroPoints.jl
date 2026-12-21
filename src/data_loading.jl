@@ -1,6 +1,11 @@
 using Dates
 using TOML
 
+# An event is an ordinary `Dict{String, TimeSeries}`; a dataset of events is a
+# `Vector` of them. `load_data` returns such vectors for splits whose file entries
+# have an `event` key.
+const _EventData = Vector{<:Dict{String, TimeSeries}}
+
 """
     load_data(data_settings::Dict{String,Any}; base_dir::String=".")
         -> Dict{String, NamedTuple}

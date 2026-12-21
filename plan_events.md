@@ -132,18 +132,28 @@ code, so no change in `AbstractSurgeModel.jl` or `AbstractTideModel.jl`.
 **Checkpoint 2:** new tests and the full suite green. Inspect tensor shapes on a
 two-event example in the REPL.
 
-## Phase 3: training and the pipeline
+## Phase 3: training and the pipeline — DONE, awaiting review
 
-1. `train_model!` (`abstract_flux_model.jl`): widen the `input`/`target`/`val_input`/
-   `val_target` type annotations to `Dict` or `_EventData`. The body already goes
+Implementation notes (where it differs from the first plan):
+- `train_model!` keeps its exact single-series signature (adding a `Union` signature made
+  it ambiguous with the `AbstractModel` fallback). The event form is a separate method;
+  both call one shared `_train_model!`.
+- There is no `_populate_output_metadata!` on this branch (the block is inline), so the
+  first event is taken through a small `_first_event` helper instead. The cross-event
+  variable/location check is `_check_event_series`, run in the event form of `preprocess`.
+- `_EventData` moved to `data_loading.jl` so `input_processing.jl` (included earlier)
+  can use it; the validation split is `_split_validation_events`.
+- `write_outputs` raises a clear error for an event split until Phase 4 replaces it.
+
+1. `train_model!` (`abstract_flux_model.jl`): event form (see above); the body goes
    through `preprocess` dispatch.
-2. `_populate_output_metadata!`: add a `Vector` method taking the first event and
-   checking that all events agree on location names.
-3. `_split_events(inputs, targets, frac)`: for a `Dict`, identity (existing behaviour
-   untouched); for events with `validation_split > 0` and no explicit validation data,
-   hold out the last events (decision 5); a single event falls back to the sample-tail
-   split. Split happens before preprocessing; fitted state then comes from the train
-   events only.
+2. Output metadata (`out_names`, ...) taken from the first event; all events checked for
+   the same variables and location names.
+3. `_split_validation_events(inputs, targets, frac)`: for a `Dict`, identity (existing
+   behaviour untouched); for events with `validation_split > 0` and no explicit
+   validation data, hold out the last events (decision 5); a single event falls back to
+   the sample-tail split. Split happens before preprocessing; fitted state then comes
+   from the train events only.
 4. `Vector` methods for `validate_and_augment_settings!` (`input_processing.jl`; take
    the first event as the reference after cross-event validation) and `create_model`
    (`model_registry.jl`; the `train_input` argument is only passed through).
@@ -228,7 +238,7 @@ still work for each.
 - **Unequal event lengths**: long events dominate the sample count. Per-event
   weighting is deferred.
 - **Event-level split options**: a seeded random or explicit-id split can later be
-  added inside `_split_events`.
+  added inside `_split_validation_events`.
 - **Mixing events in a batch** is only valid for stateless, window-based models. A
   future stateful or full-sequence model needs per-event batching or padding with a
   mask.
