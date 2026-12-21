@@ -88,6 +88,7 @@ Invoke-JobGroup @(
 Invoke-JobGroup @(
     @{ Label = "predict ConvSurgeModel";   Command = "bin\predict.bat examples\predict_ConvSurgeModel.toml" }
     @{ Label = "predict LinearSurgeModel"; Command = "bin\predict.bat examples\predict_LinearSurgeModel.toml" }
+    @{ Label = "predict LinearSurgeModel events"; Command = "bin\predict.bat examples\predict_LinearSurgeModel_events.toml" }
 )
 
 # ── Summary ────────────────────────────────────────────────────────────────────

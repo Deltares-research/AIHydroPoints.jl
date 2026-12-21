@@ -76,6 +76,10 @@ mkdir(temp_dir) # create a new empty temp directory
       include("test_pipeline.jl")
    end
 
+   @testset "events (outputs)" begin
+      include("test_events.jl")
+   end
+
    @testset "abstract model interface" begin
       include("models/test_abstract_model.jl")
    end

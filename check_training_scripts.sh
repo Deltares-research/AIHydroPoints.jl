@@ -128,6 +128,10 @@ run_group \
     "predict ConvSurgeModel:::bin/predict examples/predict_ConvSurgeModel.toml" \
     "predict LinearSurgeModel:::bin/predict examples/predict_LinearSurgeModel.toml"
 
+# Needs the "train LinearSurgeModel events" model above, so it runs after it.
+run_group \
+    "predict LinearSurgeModel events:::bin/predict examples/predict_LinearSurgeModel_events.toml"
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Summary
 # ──────────────────────────────────────────────────────────────────────────────

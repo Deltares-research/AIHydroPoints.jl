@@ -138,13 +138,19 @@ cross an event boundary.  An event too short to give a sample (fewer than
 `nlags` time steps) is an error, so that the result stays aligned with `events`.
 """
 function predict(model::AbstractFluxModel, events::_EventData)
+    _check_event_ntimes(model, events)
+    return [predict(model, event) for event in events]
+end
+
+# Error unless every event has enough time steps for at least one sample.
+function _check_event_ntimes(model::AbstractFluxModel, events::_EventData)
     nmin = _event_min_ntimes(model)
     for (i, event) in enumerate(events)
         _event_ntimes(event) >= nmin || error(
             "predict: event $i has $(_event_ntimes(event)) time steps, fewer than the " *
             "$nmin needed for one sample.")
     end
-    return [predict(model, event) for event in events]
+    return nothing
 end
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -701,11 +707,67 @@ get_settings(m::MyFluxModel)   = m.settings
 # ──────────────────────────────────────────────────────────────────────────────
 
 """
+    _output_units(model, split_data, name, entry) -> Vector{NamedTuple}
+
+The pieces `write_outputs` produces outputs for, as `(label, input, target)`:
+a continuous split is one unit labelled `name` (so file names are unchanged); a split
+holding events (see `load_data`) is one unit per event, labelled `<name>_<event_id>`
+(characters not allowed in file names are replaced by `_`).
+
+Errors for an event split when the entry has a `timerange` or a `residual_path`
+(a window or a single file does not make sense across events), or when an event is too
+short for the model to predict.
+"""
+function _output_units(model::AbstractFluxModel, split_data, name::AbstractString,
+                       entry::AbstractDict)
+    if !(split_data.input isa _EventData)
+        return [(label=name, input=split_data.input, target=split_data.target)]
+    end
+    for key in ("timerange", "residual_path")
+        haskey(entry, key) && error(
+            "write_outputs: output entry \"$name\" sets \"$key\", which is not supported " *
+            "for a split that holds events.")
+    end
+    _check_event_ntimes(model, split_data.input)
+    ids = hasproperty(split_data, :event_ids) ? split_data.event_ids :
+          ["event_$i" for i in eachindex(split_data.input)]
+    return [(label=replace("$(name)_$(id)", r"[\\/:*?\"<>|\s]" => "_"), input=i, target=t)
+            for (id, i, t) in zip(ids, split_data.input, split_data.target)]
+end
+
+"""
+    _prediction_errors(output, target, timerange) -> Matrix
+
+`observed - predicted` for the first key of `output`, with the target aligned to the
+prediction times (and restricted to `timerange` when given).
+"""
+function _prediction_errors(output::Dict{String, TimeSeries},
+                            target::Dict{String, TimeSeries}, timerange)
+    out_key  = first(keys(output))
+    ts_pred  = output[out_key]
+    ts_true  = target[out_key]
+    t_start  = get_times(ts_pred)[1]
+    t_end    = get_times(ts_pred)[end]
+    ts_true  = select_timespan(ts_true, t_start, t_end)
+    if !isnothing(timerange)
+        ts_pred = select_timespan(ts_pred, timerange[1], timerange[2])
+        ts_true = select_timespan(ts_true, timerange[1], timerange[2])
+    end
+    return get_values(ts_true) .- get_values(ts_pred)
+end
+
+"""
     write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
 
 Generate outputs for all entries in `all_settings["output_settings"]["outputs"]`.
 `data` is the dict returned by `load_data`.  Each entry selects a split (and
 optionally a `timerange` sub-window) and controls which outputs to produce.
+
+A split that holds events (see `load_data`) is written event by event: every output
+helper runs once per event, with the entry label extended to `<name>_<event_id>` in
+all file and folder names (see `_output_units`).  `summary.toml` then gets the RMSE
+pooled over all events as `rmse_<name>` plus one `rmse_<name>_<event_id>` per event.
+A `timerange` or `residual_path` on an entry of an event split is an error.
 
 `all_settings` is the full settings dict so that other sections (e.g.
 `model_settings`, `train_settings`) are available for summary logging.
@@ -721,12 +783,10 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
     for entry in outputs
         split = entry["split"]
         haskey(data, split) || continue
-        data[split].input isa _EventData && error(
-            "write_outputs: split \"$split\" holds events; outputs for event data are " *
-            "not supported yet. Remove \"$split\" from [[output_settings.outputs]].")
 
         name      = get(entry, "name",      split)
         timerange = get(entry, "timerange", nothing)
+        units     = _output_units(model, data[split], name, entry)
 
         do_timeseries     = get(entry, "plot_timeseries",     split == "testing")
         do_fft            = get(entry, "plot_fft",            false)
@@ -746,54 +806,57 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
 
         if do_timeseries || do_fft || do_scatter || do_stats_map || do_stats ||
                 do_series || do_tidal_analysis || do_residuals
-            out = predict(model, data[split].input)
+          for unit in units
+            label  = unit.label
+            target = unit.target
+            out    = predict(model, unit.input)
 
             if do_timeseries
-                subdir = joinpath(save_dir, "$(name)_timeseries")
+                subdir = joinpath(save_dir, "$(label)_timeseries")
                 mkpath(subdir)
-                _plot_station_series(out, data[split].target, subdir;
+                _plot_station_series(out, target, subdir;
                                      timerange = timerange)
             end
 
             if do_fft
-                subdir = joinpath(save_dir, "$(name)_fft")
+                subdir = joinpath(save_dir, "$(label)_fft")
                 mkpath(subdir)
-                _plot_station_fft(out, data[split].target, subdir;
+                _plot_station_fft(out, target, subdir;
                                   timerange = timerange)
             end
 
             if do_scatter
-                subdir = joinpath(save_dir, "$(name)_scatter")
+                subdir = joinpath(save_dir, "$(label)_scatter")
                 mkpath(subdir)
-                _plot_station_scatter(out, data[split].target, subdir;
+                _plot_station_scatter(out, target, subdir;
                                       timerange = timerange,
                                       add_fit = scatter_add_fit,
                                       add_qq  = scatter_add_qq)
             end
 
             if do_stats_map
-                subdir = joinpath(save_dir, "$(name)_stats")
+                subdir = joinpath(save_dir, "$(label)_stats")
                 mkpath(subdir)
-                _plot_station_stats(out, data[split].target, subdir;
+                _plot_station_stats(out, target, subdir;
                                     stats = stats_list, timerange = timerange)
             end
 
             if do_stats
-                _write_station_stats(out, data[split].target,
-                                     joinpath(save_dir, "stats_$(name).csv");
+                _write_station_stats(out, target,
+                                     joinpath(save_dir, "stats_$(label).csv");
                                      timerange = timerange)
             end
 
             if do_series
                 fmt = get(output_settings, "series_format", "netcdf")
-                _write_station_series(out, data[split].target, save_dir, name, fmt;
+                _write_station_series(out, target, save_dir, label, fmt;
                                       timerange = timerange)
             end
 
             if do_residuals
                 out_key  = first(keys(out))
                 ts_pred  = out[out_key]
-                ts_true  = data[split].target[out_key]
+                ts_true  = target[out_key]
                 t_start  = get_times(ts_pred)[1]
                 t_end    = get_times(ts_pred)[end]
                 ts_true  = select_timespan(ts_true, t_start, t_end)
@@ -812,7 +875,7 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
                     get_source(ts_true),
                 )
                 resid_path = isnothing(residual_path) ?
-                    joinpath(save_dir, "residual_$(name).jld2") :
+                    joinpath(save_dir, "residual_$(label).jld2") :
                     residual_path
                 isfile(resid_path) && rm(resid_path)
                 write_to_jld2(ts_resid, resid_path)
@@ -820,16 +883,17 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
             end
 
             if do_tidal_analysis
-                subdir = joinpath(save_dir, "$(name)_tidal_analysis")
+                subdir = joinpath(save_dir, "$(label)_tidal_analysis")
                 mkpath(subdir)
                 clist_spec = get(output_settings, "tidal_analysis_constituents", "year")
                 clist = clist_spec isa Vector ? clist_spec : constituent_list(clist_spec)
                 max_c = get(output_settings, "tidal_analysis_max_constituents", 20)
-                _plot_station_tidal_analysis(out, data[split].target, subdir;
+                _plot_station_tidal_analysis(out, target, subdir;
                                              const_list       = clist,
                                              max_constituents = max_c,
                                              timerange        = timerange)
             end
+          end
         end
     end
 
@@ -851,23 +915,25 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
             haskey(data, split) || continue
             name      = get(entry, "name", split)
             timerange = get(entry, "timerange", nothing)
+            units     = _output_units(model, data[split], name, entry)
 
-            t0  = time()
-            out = predict(model, data[split].input)
+            t0   = time()
+            outs = [predict(model, unit.input) for unit in units]
             summary["predict_time_$(name)_s"] = round(time() - t0; digits=3)
 
-            out_key  = first(keys(out))
-            ts_pred  = out[out_key]
-            ts_true  = data[split].target[out_key]
-            t_start  = get_times(ts_pred)[1]
-            t_end    = get_times(ts_pred)[end]
-            ts_true  = select_timespan(ts_true, t_start, t_end)
-            if !isnothing(timerange)
-                ts_pred = select_timespan(ts_pred, timerange[1], timerange[2])
-                ts_true = select_timespan(ts_true, timerange[1], timerange[2])
+            # RMSE pooled over all values of all events (one unit for a continuous split)
+            all_errors = [_prediction_errors(out, unit.target, timerange)
+                          for (unit, out) in zip(units, outs)]
+            if length(units) == 1
+                summary["rmse_$(name)"] = round(sqrt(mean(abs2, only(all_errors))); digits=6)
+            else
+                for (unit, errors) in zip(units, all_errors)
+                    summary["rmse_$(unit.label)"] = round(sqrt(mean(abs2, errors)); digits=6)
+                end
+                sumsq = sum(e -> sum(abs2, Float64.(e)), all_errors)
+                count = sum(length, all_errors)
+                summary["rmse_$(name)"] = round(sqrt(sumsq / count); digits=6)
             end
-            errors   = get_values(ts_true) .- get_values(ts_pred)
-            summary["rmse_$(name)"] = round(sqrt(mean(abs2, errors)); digits=6)
         end
 
         toml_write(joinpath(save_dir, "summary.toml"), summary; overwrite=true)

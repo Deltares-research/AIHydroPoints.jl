@@ -175,7 +175,17 @@ Implementation notes (where it differs from the first plan):
 outputs follow in Phase 4. Other model families are deliberately left until the two
 pilots work completely, including outputs and predictions (Phase 5).
 
-## Phase 4: outputs and prediction (pilots only)
+## Phase 4: outputs and prediction (pilots only) — DONE, awaiting review
+
+Implementation notes: `write_outputs` iterates `_output_units` (one unit per event,
+label `<name>_<event_id>`; one unit labelled `<name>` for a continuous split, so its file
+names and summary values are unchanged) and runs the existing helpers per unit, which
+needed no change. The summary RMSE is `sqrt(mean(abs2, errors))` as before for a
+continuous split and pooled in Float64 over all events otherwise. `timerange` and
+`residual_path` on an event entry are an error. `predict.jl` needed no change. The
+events examples now also have a two-event testing split, and
+`examples/predict_LinearSurgeModel_events.toml` was added. `test/test_plot_utils.jl`
+needed no change (helpers untouched); the output tests are in `test/test_events.jl`.
 
 `write_outputs` (`abstract_flux_model.jl`) and `predict.jl` pass a `Dict` to the
 plotting/statistics helpers.

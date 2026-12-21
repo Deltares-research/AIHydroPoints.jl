@@ -8,12 +8,14 @@ format_version = 2
 # The training split holds four events of different lengths. Entries with the same
 # `event` form one event; lag windows are built inside each event, so none crosses
 # an event boundary. With validation_split = 0.25 the last event ("event_4") is held
-# out for validation (whole events, not the sample tail). The testing split is one
-# continuous series. Outputs for event splits are not supported yet, so only the
-# testing split is written.
+# out for validation (whole events, not the sample tail). The testing split holds two
+# events. Outputs are written per event: file and folder names get the event id
+# appended, e.g. stats_testing_test_1.csv, and summary.toml has rmse_testing (pooled
+# over the events) plus rmse_testing_test_1 and rmse_testing_test_2.
 #
 # Usage:
 #   pixi run julia --project scripts/train.jl examples/LinearSurgeModel_events.toml
+#   pixi run julia --project scripts/predict.jl examples/predict_LinearSurgeModel_events.toml
 
 [run_info]
 runid       = "example_events"
@@ -103,15 +105,45 @@ event     = "event_4"
 timerange = ["2011-11-01", "2011-11-12"]
 variables = ["stress_x", "stress_y", "pressure"]
 
-# ── Testing: one continuous series (2012) ─────────────────────────────────────
+# ── Testing events (2012) ─────────────────────────────────────────────────────
 [[data_settings.files]]
 path      = "../test_data/surge_schureman_2012.nc"
 format    = "netcdf"
 split     = "testing"
+event     = "test_1"
+timerange = ["2012-02-01", "2012-02-15"]
 variables = ["surge"]
 
 [[data_settings.files]]
 path      = "../test_data/era5_wind_stress_2012_validation.jld2"
 format    = "jld2"
 split     = "testing"
+event     = "test_1"
+timerange = ["2012-02-01", "2012-02-15"]
 variables = ["stress_x", "stress_y", "pressure"]
+
+[[data_settings.files]]
+path      = "../test_data/surge_schureman_2012.nc"
+format    = "netcdf"
+split     = "testing"
+event     = "test_2"
+timerange = ["2012-10-05", "2012-10-25"]
+variables = ["surge"]
+
+[[data_settings.files]]
+path      = "../test_data/era5_wind_stress_2012_validation.jld2"
+format    = "jld2"
+split     = "testing"
+event     = "test_2"
+timerange = ["2012-10-05", "2012-10-25"]
+variables = ["stress_x", "stress_y", "pressure"]
+
+# ── Outputs: written per event (file names get the event id appended) ─────────
+[[output_settings.outputs]]
+split           = "testing"
+plot_timeseries = true
+write_stats     = true
+
+[[output_settings.outputs]]
+split           = "training"
+write_stats     = true

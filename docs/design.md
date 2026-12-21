@@ -439,6 +439,14 @@ split and dispatches to the relevant helper: `_plot_station_series`
 `_plot_station_tidal_analysis`.  A `summary.toml` with per-split RMSE is written
 when `write_summary` is set.
 
+A split that holds events is written event by event: `_output_units` turns the split
+into one `(label, input, target)` unit per event (a continuous split is one unit
+labelled with the entry name, so its file names are unchanged), and the same helpers run
+once per unit with the label `<name>_<event_id>`.  The helpers themselves are unchanged
+and never see more than one continuous series.  The summary RMSE is pooled over all
+values of all events, with one RMSE per event added (see
+[Outputs for event splits](output_settings.md#outputs-for-event-splits)).
+
 The shared plotting skeleton `_plot_station_series` (in `src/plot_utils.jl`)
 aligns target to prediction times (handles lag trimming via `select_timespan`),
 computes per-station RMSE, and saves one PNG per station using

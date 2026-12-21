@@ -277,13 +277,12 @@ Rules, all checked by `load_data`:
   (use `as` to give each a distinct name); previously the later entry silently replaced
   the earlier one.
 
-> Events are loaded and can be preprocessed, predicted and trained on (`preprocess`,
-> `predict` and `train_model!` on a `Vector` of event dicts, see
-> [design.md](design.md#events-a-vector-of-series-dicts); examples:
-> `examples/LinearSurgeModel_events.toml`, `examples/ProductTideModel_events.toml`).
-> Outputs (`write_outputs`) for an event split are added in a later step and currently
-> raise an error, so list only continuous splits (e.g. `"testing"`) in
-> `[[output_settings.outputs]]` (see `plan_events.md`).
+> Events are loaded and can be preprocessed, predicted, trained on and written out
+> (`preprocess`, `predict`, `train_model!` and `write_outputs` on a `Vector` of event
+> dicts, see [design.md](design.md#events-a-vector-of-series-dicts) and
+> [Outputs for event splits](output_settings.md#outputs-for-event-splits); examples:
+> `examples/LinearSurgeModel_events.toml`, `examples/ProductTideModel_events.toml`,
+> `examples/predict_LinearSurgeModel_events.toml`).
 
 ---
 
