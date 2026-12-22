@@ -28,7 +28,7 @@ function show_leaderboard(root_dir, quantities; sort_by="rmse_testing", ascendin
     lb[!, :rank] = 1:nrow(lb)
     select!(lb, :rank, :)
 
-    display_cols = [:rank, :runid, :model_name, :out_quantities, :rmse_testing,
+    display_cols = [:rank, :runid, :model_name, :rmse_testing,
                     :rmse_storm_eunice_2022, :n_params, :train_time_s]
     available = [c for c in display_cols if c in propertynames(lb)]
     pretty_table(lb[!, available]; backend=:html, stand_alone=false, column_labels=string.(available))
