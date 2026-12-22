@@ -41,6 +41,17 @@ format_version = 2
 # missing is an error), so that all ~1300 remaining stations are used. Trailing
 # whitespace in the fixed-width station names is removed.
 #
+# 16 of those stations are not sea level at all: their "waterlevel" is exactly constant
+# (10-152 m, dry points holding a bed level) and would dominate the loss.
+# `drop_constant_locations = true` leaves stations out whose values never change over
+# time, so these 16 (and ~50 more flat stations) are dropped. Which stations are flat
+# differs a little between events (7 stations are dry in some storms and wet in others),
+# so `common_locations = true` below restricts all events to the stations that every
+# event has (~1240 remain), which is what the model needs.
+#
+# The residual files written here (`write_residuals = true`, obs - predicted tide) are the
+# surge target of surge_LinearSurgeModel.toml, so run this config first.
+#
 # To add an event, copy one of the [[data_settings.files]] blocks of the split it belongs
 # to and give it a new `event` id and path. A split needs at least one event.
 #
@@ -75,6 +86,12 @@ lr_decay_factor = 0.1
 lr_decay_epochs = 400
 early_stopping_epochs = 10
 
+# Use only the stations that all events (of all splits) have, in the order of the first
+# one. Together with drop_constant_locations this excludes a station that is flat in any
+# event from every event.
+[data_settings]
+common_locations = true
+
 [data_settings.model_io]
 input  = ["waterlevel"]
 target = ["waterlevel"]
@@ -84,6 +101,7 @@ target = ["waterlevel"]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Sandy_2012\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
 format    = "netcdf"
 drop_missing_locations = true
+drop_constant_locations = true
 split     = "training"
 event     = "Sandy_2012"
 variables = ["waterlevel"]
@@ -92,6 +110,7 @@ variables = ["waterlevel"]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Michael_2018\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
 format    = "netcdf"
 drop_missing_locations = true
+drop_constant_locations = true
 split     = "training"
 event     = "Michael_2018"
 variables = ["waterlevel"]
@@ -100,6 +119,7 @@ variables = ["waterlevel"]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Katrina_2005\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
 format    = "netcdf"
 drop_missing_locations = true
+drop_constant_locations = true
 split     = "training"
 event     = "Katrina_2005"
 variables = ["waterlevel"]
@@ -109,6 +129,7 @@ variables = ["waterlevel"]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Isabel_2003\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
 format    = "netcdf"
 drop_missing_locations = true
+drop_constant_locations = true
 split     = "validation"
 event     = "Isabel_2003"
 variables = ["waterlevel"]
@@ -118,6 +139,7 @@ variables = ["waterlevel"]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Irene_2011\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
 format    = "netcdf"
 drop_missing_locations = true
+drop_constant_locations = true
 split     = "testing"
 event     = "Irene_2011"
 variables = ["waterlevel"]
@@ -126,6 +148,7 @@ variables = ["waterlevel"]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Ida_2021\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
 format    = "netcdf"
 drop_missing_locations = true
+drop_constant_locations = true
 split     = "testing"
 event     = "Ida_2021"
 variables = ["waterlevel"]
@@ -146,7 +169,8 @@ series_format = "netcdf"
     write_stats  = true
     plot_fft          = false
     plot_scatter      = false
-    write_series = false
+    write_series = true
+    write_residuals = true
     plot_timeseries   = false
 
     [[output_settings.outputs]]
@@ -155,7 +179,8 @@ series_format = "netcdf"
     plot_stats   = true
     plot_fft          = false
     plot_scatter      = false
-    write_series = false
+    write_series = true
+    write_residuals = true
     plot_timeseries   = false
 
     [[output_settings.outputs]]
@@ -165,4 +190,5 @@ series_format = "netcdf"
     plot_fft          = false
     plot_scatter      = false
     write_series = true
+    write_residuals = true
     plot_timeseries   = false

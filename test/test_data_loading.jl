@@ -543,6 +543,216 @@ const DATA_DIR = joinpath(@__DIR__, "..", "test_data")
         @test occursin("10 of the 1500", msg)
     end
 
+    @testset "drop_constant_locations" begin
+        dir = joinpath(@isdefined(temp_dir) ? temp_dir : mktempdir(), "drop_constant")
+        mkpath(dir)
+        src = joinpath(DATA_DIR, "surge_schureman_2011.nc")
+        # station 2 holds a constant 5 m (like a dry point), station 4 another constant
+        # that is not flagged as missing (like the -999 of pressure at dead stations,
+        # which has no fill-value attribute in the GTSM files)
+        constant = joinpath(dir, "surge_constant_stations.nc")
+        cp(src, constant; force=true)
+        chmod(constant, 0o666)
+        NCDataset(constant, "a") do ds
+            n = size(ds["surge"], 2)
+            ds["surge"][2, :] = fill(5.0f0, n)
+            ds["surge"][4, :] = fill(-123.5f0, n)
+        end
+        io = Dict("input" => String[], "target" => ["surge"])
+        entry(path; kwargs...) = merge(
+            Dict{String,Any}("path" => path, "format" => "netcdf", "split" => "t",
+                             "variables" => ["surge"]),
+            Dict{String,Any}(string(k) => v for (k, v) in kwargs))
+        load(e...) = load_data(Dict{String,Any}("files" => collect(e), "model_io" => io))["t"]
+        orig = load(entry(src)).target["surge"]
+
+        # without the key all stations are loaded
+        @test get_names(load(entry(constant)).target["surge"]) == get_names(orig)
+
+        # with the key the constant stations are left out, the rest is unchanged
+        ts = load(entry(constant; drop_constant_locations=true)).target["surge"]
+        keep = [1, 3, 5]
+        @test get_names(ts) == get_names(orig)[keep]
+        @test get_longitudes(ts) == get_longitudes(orig)[keep]
+        @test get_values(ts) == get_values(orig)[keep, :]
+        @test get_times(ts) == get_times(orig)
+
+        # together with the other filters, with drop_missing_locations, and with events
+        ts = load(entry(constant; drop_constant_locations=true, locations=["HARLGN", "VLISSGN"],
+                        timerange=["2011-02-01", "2011-02-10"])).target["surge"]
+        @test get_names(ts) == ["HARLGN", "VLISSGN"]
+        both = joinpath(dir, "surge_missing_and_constant.nc")
+        cp(src, both; force=true)
+        chmod(both, 0o666)
+        NCDataset(both, "a") do ds
+            n = size(ds["surge"], 2)
+            ds["surge"][2, :] = fill(missing, n)
+            ds["surge"][4, :] = fill(-123.5f0, n)
+        end
+        ts = load(entry(both; drop_missing_locations=true, drop_constant_locations=true)).target["surge"]
+        @test get_names(ts) == get_names(orig)[keep]
+        d = load_data(Dict{String,Any}(
+            "files" => [entry(constant; drop_constant_locations=true, event="a",
+                              timerange=["2011-02-01", "2011-02-10"]),
+                        entry(constant; drop_constant_locations=true, event="b",
+                              timerange=["2011-05-01", "2011-05-04"])],
+            "model_io" => io))["t"]
+        @test all(get_names(e["surge"]) == get_names(orig)[keep] for e in d.target)
+
+        # works for other formats too, and the key must be a Bool
+        wind = joinpath(DATA_DIR, "era5_wind_stress_2011_testing.jld2")
+        ts = load(entry(wind; format="jld2", variables=[Dict("name" => "stress_x", "as" => "surge")],
+                        drop_constant_locations=true)).target["surge"]
+        @test size(get_values(ts), 1) == 9          # nothing constant there: all kept
+        @test_throws ErrorException load(entry(constant; drop_constant_locations="yes"))
+    end
+
+    @testset "_drop_constant_locations edge cases" begin
+        drop = AIHydroPoints._drop_constant_locations
+        times = DateTime(2020, 1, 1) .+ Hour.(0:3)
+        mk(v) = TimeSeries(Float32.(v), times[1:size(v, 2)], ["a", "b", "c"][1:size(v, 1)],
+                           Float64.(1:size(v, 1)), Float64.(51 .+ (1:size(v, 1))), "q", "s")
+        varying = mk([1 2 3 4; 5 5 5 5; 1 1 1 2])
+        r = drop(varying)
+        @test get_names(r) == ["a", "c"]
+        @test get_values(r) == Float32[1 2 3 4; 1 1 1 2]
+        @test get_latitudes(r) == [52.0, 54.0]
+        # nothing constant: the very same object comes back
+        free = mk([1 2 3 4; 4 3 2 1])
+        @test drop(free) === free
+        # NaNs are not "constant"
+        nanrow = mk([NaN NaN NaN NaN; 1 2 3 4])
+        @test drop(nanrow) === nanrow
+        # everything constant is an error; a single time step cannot be judged
+        @test_throws ErrorException drop(mk([1 1 1 1; 2 2 2 2]))
+        one_time = mk(reshape([1.0, 2.0], 2, 1))
+        @test drop(one_time) === one_time
+    end
+
+    @testset "common_locations" begin
+        dir = joinpath(@isdefined(temp_dir) ? temp_dir : mktempdir(), "common_locations")
+        mkpath(dir)
+        src = joinpath(DATA_DIR, "surge_schureman_2011.nc")
+        # station 2 is constant in file a, station 4 is constant in file b
+        files = Dict(id => joinpath(dir, "surge_$id.nc") for id in ("a", "b"))
+        for (id, row) in (("a", 2), ("b", 4))
+            cp(src, files[id]; force=true)
+            chmod(files[id], 0o666)
+            NCDataset(files[id], "a") do ds
+                ds["surge"][row, :] = fill(7.0f0, size(ds["surge"], 2))
+            end
+        end
+        io = Dict("input" => String[], "target" => ["surge"])
+        entry(path, split, id; kwargs...) = merge(
+            Dict{String,Any}("path" => path, "format" => "netcdf", "split" => split,
+                             "variables" => ["surge"], "drop_constant_locations" => true,
+                             "event" => id),
+            Dict{String,Any}(string(k) => v for (k, v) in kwargs))
+        settings(files; kwargs...) = merge(
+            Dict{String,Any}("files" => files, "model_io" => io),
+            Dict{String,Any}(string(k) => v for (k, v) in kwargs))
+        events = [entry(files["a"], "training", "a"), entry(files["b"], "training", "b"),
+                  entry(src, "testing", "c")]
+        all_names = get_names(load_data(Dict{String,Any}(
+            "files" => [Dict{String,Any}("path" => src, "format" => "netcdf", "split" => "t",
+                                         "variables" => ["surge"])],
+            "model_io" => io))["t"].target["surge"])
+
+        # each file drops another station, so the events differ, which is an error
+        err = @test_throws ErrorException load_data(settings(events))
+        @test occursin("common_locations", err.value.msg)
+
+        # with common_locations every event keeps only the stations all events have
+        d = load_data(settings(events; common_locations=true))
+        keep = [1, 3, 5]
+        for split in ("training", "testing")
+            @test all(get_names(e["surge"]) == all_names[keep] for e in d[split].target)
+        end
+        @test d["training"].event_ids == ["a", "b"]
+        @test d["testing"].event_ids == ["c"]
+        # values are those of the kept stations
+        orig = get_values(load_data(Dict{String,Any}(
+            "files" => [Dict{String,Any}("path" => src, "format" => "netcdf", "split" => "t",
+                                         "variables" => ["surge"])],
+            "model_io" => io))["t"].target["surge"])
+        @test get_values(d["testing"].target[1]["surge"]) == orig[keep, :]
+
+        # a continuous split takes part as one event
+        cont = [Dict{String,Any}("path" => files["a"], "format" => "netcdf", "split" => "training",
+                                 "variables" => ["surge"], "drop_constant_locations" => true),
+                Dict{String,Any}("path" => files["b"], "format" => "netcdf", "split" => "testing",
+                                 "variables" => ["surge"], "drop_constant_locations" => true)]
+        d = load_data(settings(cont; common_locations=true))
+        @test get_names(d["training"].target["surge"]) == all_names[keep]
+        @test get_names(d["testing"].target["surge"]) == all_names[keep]
+
+        # inputs and targets are handled per variable
+        wind = joinpath(DATA_DIR, "era5_wind_stress_2011_testing.jld2")
+        io2 = Dict("input" => ["stress_x"], "target" => ["surge"])
+        ev = [Dict{String,Any}("path" => wind, "format" => "jld2", "split" => "training",
+                               "variables" => ["stress_x"], "event" => id) for id in ("a", "b")]
+        tg = [entry(files[id], "training", id) for id in ("a", "b")]
+        d = load_data(Dict{String,Any}("files" => vcat(ev, tg), "model_io" => io2,
+                                       "common_locations" => true))["training"]
+        @test all(length(get_names(e["stress_x"])) == 9 for e in d.input)
+        @test all(get_names(e["surge"]) == all_names[keep] for e in d.target)
+
+        # no location in common, and a non-Bool setting
+        disjoint = [entry(src, "training", "a"; locations=["VLISSGN"]),
+                    entry(src, "training", "b"; locations=["HOEKVHLD"])]
+        @test_throws ErrorException load_data(settings(disjoint; common_locations=true))
+        @test_throws ErrorException load_data(settings(events; common_locations="yes"))
+        # false behaves like no setting
+        @test_throws ErrorException load_data(settings(events; common_locations=false))
+    end
+
+    @testset "missing_value (a literal fill value not flagged in the file)" begin
+        dir = joinpath(@isdefined(temp_dir) ? temp_dir : mktempdir(), "missing_value")
+        mkpath(dir)
+        src = joinpath(DATA_DIR, "surge_schureman_2011.nc")
+        # station 2 holds a literal -777 at every time (not the file's _FillValue of -999),
+        # station 4 only at the first times
+        dead = joinpath(dir, "surge_literal_fill.nc")
+        part = joinpath(dir, "surge_literal_fill_partly.nc")
+        for path in (dead, part)
+            cp(src, path; force=true)
+            chmod(path, 0o666)
+        end
+        NCDataset(dead, "a") do ds
+            ds["surge"][2, :] = fill(-777.0f0, size(ds["surge"], 2))
+        end
+        NCDataset(part, "a") do ds
+            ds["surge"][4, 1:10] = fill(-777.0f0, 10)
+        end
+        io = Dict("input" => String[], "target" => ["surge"])
+        entry(path; kwargs...) = merge(
+            Dict{String,Any}("path" => path, "format" => "netcdf", "split" => "t",
+                             "variables" => ["surge"]),
+            Dict{String,Any}(string(k) => v for (k, v) in kwargs))
+        load(e...) = load_data(Dict{String,Any}("files" => collect(e), "model_io" => io))["t"]
+        orig = load(entry(src)).target["surge"]
+
+        # not flagged as missing: kept as an ordinary value unless missing_value says so
+        ts = load(entry(dead; drop_missing_locations=true)).target["surge"]
+        @test get_names(ts) == get_names(orig)
+        ts = load(entry(dead; drop_missing_locations=true, missing_value=-777)).target["surge"]
+        @test get_names(ts) == get_names(orig)[[1, 3, 4, 5]]
+        @test get_values(ts) == get_values(orig)[[1, 3, 4, 5], :]
+        @test !any(==(-777f0), get_values(ts))
+        # an integer or float spelling of the value is the same
+        ts = load(entry(dead; drop_missing_locations=true, missing_value=-777.0)).target["surge"]
+        @test length(get_names(ts)) == 4
+
+        # a station that has the value only at some times is an error
+        err = @test_throws ErrorException load(entry(part; drop_missing_locations=true, missing_value=-777))
+        @test occursin("partly missing", err.value.msg)
+
+        # key validation: a number, and only together with drop_missing_locations
+        @test_throws ErrorException load(entry(dead; drop_missing_locations=true, missing_value="x"))
+        @test_throws ErrorException load(entry(dead; drop_missing_locations=true, missing_value=true))
+        @test_throws ErrorException load(entry(dead; missing_value=-777))
+    end
+
     @testset "padded station names are trimmed (netcdf)" begin
         trim = AIHydroPoints._trim_location_names
         padded = TimeSeries(randn(Float32, 2, 3), DateTime(2020, 1, 1) .+ Hour.(0:2),

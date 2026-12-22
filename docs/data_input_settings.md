@@ -8,8 +8,10 @@ and return input and target time series already separated per split.
 > Every input TOML must declare a top-level `format_version` (currently `2`); see
 > [Format versions](settings.md#format-versions). Each `[[data_settings.files]]`
 > entry accepts only the keys `path`, `format`, `split`, `variables`, and the
-> optional `locations`, `timerange`, `source`, `event`, `drop_missing_locations` —
-> unknown keys are rejected.
+> optional `locations`, `timerange`, `source`, `event`, `drop_missing_locations`,
+> `missing_value`, `drop_constant_locations` — unknown keys are rejected. The optional
+> `[data_settings]` key `common_locations` is described under
+> [Key design decisions](#key-design-decisions).
 
 
 ## Example: surge model
@@ -322,6 +324,33 @@ omitted, all locations in the file are loaded.
 model output points that never produced data) are left out when reading; a location that
 is only partly missing is still an error.  Applied before `locations` and `timerange`.
 When events are loaded, the same locations must remain in every event.
+
+**`files[].missing_value`** — optional number, only together with
+`drop_missing_locations = true`.  Also counts this value as missing, for variables whose
+file does not declare it as a fill value (e.g. a literal `-999` that the file does not
+flag).  A location that has the value at only some times is an error.  It applies to all
+variables of the entry.
+
+**`files[].drop_constant_locations`** — optional `true`/`false` (default `false`), any
+format.  Leaves out the locations whose value is exactly the same at every time of the
+file, e.g. model output points that only hold a bed level (a dry point's water level).
+Applied before `locations` and `timerange`.  Use it with care: for variables that are
+legitimately constant in places (wind or pressure outside a storm) it would drop valid
+locations, a different set per event.  Which locations are constant can differ between
+events; use `common_locations` (below) to get the same locations in all of them.
+
+**`data_settings.common_locations`** — optional `true`/`false` (default `false`), a key of
+the `[data_settings]` table itself.  Restricts every variable, in all splits and events
+together, to the locations that every event has (in the order of the first one).
+Without it, events whose locations differ are an error (see the rules above); with it,
+locations that are dropped per file are dropped everywhere.  It works per variable, so
+input and target variables may still have different locations, and it errors when a
+variable has no location in common.  Example, together with `drop_constant_locations`:
+
+```toml
+[data_settings]
+common_locations = true
+```
 
 **NetCDF station names** — trailing whitespace of fixed-width station names (e.g. names
 padded to 256 characters) is removed when a NetCDF file is loaded, so names can be used

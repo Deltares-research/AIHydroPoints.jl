@@ -25,6 +25,11 @@ event must provide the same variables and the same location names (in the same
 order). Mixing entries with and without `event` inside one split is an error, as is
 an event id used in more than one split.
 
+With `data_settings["common_locations"] = true` every variable is restricted, in all
+splits and events together, to the locations that every event has (in the order of the
+first one), see `_restrict_to_common_locations`. This is how locations that are dropped
+per file, e.g. by `drop_constant_locations`, are made the same across events.
+
 `base_dir` is the directory against which relative paths in the settings are
 resolved (typically `dirname` of the TOML file).
 """
@@ -37,6 +42,8 @@ function load_data(data_settings::Dict{String,Any}; base_dir::String=".")
     haskey(model_io, "target") || error("load_data: model_io missing \"target\".")
     input_vars   = model_io["input"]
     target_vars  = model_io["target"]
+    common = get(data_settings, "common_locations", false)
+    common isa Bool || error("load_data: \"common_locations\" must be true or false.")
 
     for (i, entry) in enumerate(file_entries)
         _validate_file_entry(entry, i)
@@ -50,7 +57,8 @@ function load_data(data_settings::Dict{String,Any}; base_dir::String=".")
     for split in splits
         entries = filter(e -> e["split"] == split, file_entries)
         if haskey(first(entries), "event")
-            result[split] = _load_event_split(entries, split, input_vars, target_vars, base_dir)
+            result[split] = _load_event_split(entries, split, input_vars, target_vars, base_dir;
+                                              check_locations = !common)
         else
             flat = Dict{String, TimeSeries}()
             for entry in entries
@@ -61,13 +69,15 @@ function load_data(data_settings::Dict{String,Any}; base_dir::String=".")
             result[split] = (input=input, target=target)
         end
     end
+    common && _restrict_to_common_locations!(result, splits)
     return result
 end
 
 # Keys permitted in a `[[data_settings.files]]` entry.
 const _FILE_ENTRY_KEYS = Set(["path", "format", "split", "variables",
                               "locations", "timerange", "source", "event",
-                              "drop_missing_locations"])
+                              "drop_missing_locations", "drop_constant_locations",
+                              "missing_value"])
 
 function _validate_file_entry(entry::AbstractDict, i::Integer)
     for req in ("path", "format", "split", "variables")
@@ -91,6 +101,18 @@ function _validate_file_entry(entry::AbstractDict, i::Integer)
         entry["drop_missing_locations"] && entry["format"] != "netcdf" && error(
             "load_data: file entry #$i sets \"drop_missing_locations\", which is only " *
             "supported for format = \"netcdf\" (got \"$(entry["format"])\").")
+    end
+    if haskey(entry, "drop_constant_locations")
+        entry["drop_constant_locations"] isa Bool || error(
+            "load_data: file entry #$i has an invalid \"drop_constant_locations\"; " *
+            "it must be true or false.")
+    end
+    if haskey(entry, "missing_value")
+        (entry["missing_value"] isa Real && !(entry["missing_value"] isa Bool)) || error(
+            "load_data: file entry #$i has an invalid \"missing_value\"; it must be a number.")
+        get(entry, "drop_missing_locations", false) === true || error(
+            "load_data: file entry #$i sets \"missing_value\", which only works together " *
+            "with \"drop_missing_locations = true\".")
     end
     return nothing
 end
@@ -140,17 +162,42 @@ function _load_entry!(flat::Dict{String,TimeSeries}, entry::Dict{String,Any}, ba
         collection = NoosTimeSeriesCollection(path)
         for (name, as) in variables
             ts = get_series_from_collection(collection, source, name)
-            ts = _apply_filters(ts, entry)
-            _set_variable!(flat, as, ts isa TimeSeries ? ts : TimeSeries(ts), context)
+            _set_variable!(flat, as, _prepare_series(ts, entry), context)
         end
     else
         drop_missing = get(entry, "drop_missing_locations", false)
+        missing_value = get(entry, "missing_value", nothing)
         for (name, as) in variables
-            ts = _load_variable(format, path, name; drop_missing_locations=drop_missing)
-            ts = _apply_filters(ts, entry)
-            _set_variable!(flat, as, ts isa TimeSeries ? ts : TimeSeries(ts), context)
+            ts = _load_variable(format, path, name; drop_missing_locations=drop_missing,
+                                missing_value=missing_value)
+            _set_variable!(flat, as, _prepare_series(ts, entry), context)
         end
     end
+end
+
+# Convert to a `TimeSeries`, drop constant locations if asked, then apply the
+# `timerange` / `locations` filters of the entry.
+function _prepare_series(ts, entry::Dict{String,Any})
+    ts = ts isa TimeSeries ? ts : TimeSeries(ts)
+    get(entry, "drop_constant_locations", false) && (ts = _drop_constant_locations(ts))
+    return _apply_filters(ts, entry)
+end
+
+# Leave out the locations whose value is exactly the same at every time, e.g. model
+# output points that only hold a fill value or a bed level. Returns `ts` itself when
+# there are none (or fewer than two times, where everything is constant).
+function _drop_constant_locations(ts::TimeSeries)
+    vals = get_values(ts)
+    size(vals, 2) < 2 && return ts
+    constant = vec(all(vals .== vals[:, 1:1]; dims=2))
+    any(constant) || return ts
+    all(constant) && error(
+        "load_data: \"drop_constant_locations\" would drop every location of " *
+        "\"$(get_quantity(ts))\": all values are constant over time.")
+    keep = findall(.!constant)
+    return TimeSeries(vals[keep, :], get_times(ts), get_names(ts)[keep],
+                      get_longitudes(ts)[keep], get_latitudes(ts)[keep],
+                      get_quantity(ts), get_source(ts))
 end
 
 # A variable provided twice within one split/event would silently overwrite the first.
@@ -180,9 +227,10 @@ end
 
 # Load every event of one split. Entries sharing an "event" id form one event.
 # Each event is checked against the first one right after it is loaded, so a mismatch
-# is reported before the remaining (possibly large) files are read.
+# is reported before the remaining (possibly large) files are read. With
+# `check_locations = false` the check is left to `_restrict_to_common_locations!`.
 function _load_event_split(entries, split::AbstractString, input_vars, target_vars,
-                           base_dir::String)
+                           base_dir::String; check_locations::Bool=true)
     event_ids = unique(String(e["event"]) for e in entries)
     inputs  = Vector{Dict{String,TimeSeries}}()
     targets = Vector{Dict{String,TimeSeries}}()
@@ -195,7 +243,7 @@ function _load_event_split(entries, split::AbstractString, input_vars, target_va
         end
         flat = _intersect_times(flat, context)
         input, target = _select_model_io(flat, input_vars, target_vars, context)
-        if !isempty(inputs)
+        if check_locations && !isempty(inputs)
             files = join(("\"$(e["path"])\"" for e in event_entries), ", ")
             loc = "$context (file$(length(event_entries) > 1 ? "s" : ""): $files)"
             for (role, ref, new) in (("input", first(inputs), input),
@@ -217,7 +265,62 @@ end
 
 const _EVENT_LOCATIONS_HINT =
     "All events must have the same locations (names and coordinates) in the same order; " *
-    "select a common set in a fixed order with `locations = [...]` on every file entry."
+    "select a common set in a fixed order with `locations = [...]` on every file entry, " *
+    "or set `common_locations = true` in [data_settings] to use the locations that all " *
+    "events have."
+
+"""
+    _restrict_to_common_locations!(result, splits)
+
+For every variable, keep only the locations that are present in **all** events of all
+splits (a continuous split counts as one event), in the order of the first one, and
+check afterwards that the events of a split agree (names, order, coordinates).  Works per
+variable, so inputs and targets may still have different locations.  Errors when a
+variable has no location in common.  Modifies `result` (the dict returned by
+`load_data`) in place.
+"""
+function _restrict_to_common_locations!(result::Dict{String,NamedTuple}, splits)
+    dicts(nt, role) = getfield(nt, role) isa Dict ? [getfield(nt, role)] : getfield(nt, role)
+    # per (role, variable): the locations every event has, in the order of the first event
+    common = Dict{Tuple{Symbol,String},Vector{String}}()
+    for role in (:input, :target)
+        for k in keys(first(dicts(result[first(splits)], role)))
+            lists = [get_names(d[k]) for s in splits for d in dicts(result[s], role)]
+            names = copy(first(lists))
+            for l in lists[2:end]
+                names = filter(in(Set(l)), names)
+            end
+            isempty(names) && error(
+                "load_data: with \"common_locations\" the $role variable \"$k\" has no " *
+                "location that every event has.")
+            common[(role, k)] = names
+        end
+    end
+    for s in splits
+        nt = result[s]
+        restricted = map((:input, :target)) do role
+            map(dicts(nt, role)) do d
+                Dict{String,TimeSeries}(k => (get_names(ts) == common[(role, k)] ? ts :
+                                              select_locations_by_names(ts, common[(role, k)]))
+                                        for (k, ts) in d)
+            end
+        end
+        input, target = nt.input isa Dict ? (only(restricted[1]), only(restricted[2])) :
+                                            (restricted[1], restricted[2])
+        result[s] = merge(nt, (input=input, target=target))
+        if input isa Vector
+            ids = nt.event_ids
+            for (role, evs) in (("input", input), ("target", target)), i in 2:length(evs), k in keys(evs[i])
+                problem = _location_mismatch(evs[i][k], evs[1][k])
+                isnothing(problem) || error(
+                    "load_data: $role variable \"$k\" in event \"$(ids[i])\" of split " *
+                    "\"$s\" has different locations than in event \"$(ids[1])\" even " *
+                    "after \"common_locations\": $problem.")
+            end
+        end
+    end
+    return result
+end
 
 # First few elements of `v` for an error message, e.g. `"a", "b", "c" (and 12 more)`.
 function _preview(v::AbstractVector, n::Integer=3)
@@ -280,10 +383,11 @@ function _parse_variables(variables::Vector)
 end
 
 function _load_variable(format::String, path::String, varname::String;
-                        drop_missing_locations::Bool=false)
+                        drop_missing_locations::Bool=false, missing_value=nothing)
     if format == "netcdf"
-        ts = drop_missing_locations ? _load_netcdf_dropping_missing(path, varname) :
-                                      TimeSeries(NetCDFTimeSeries(path, varname))
+        ts = drop_missing_locations ?
+             _load_netcdf_dropping_missing(path, varname; missing_value=missing_value) :
+             TimeSeries(NetCDFTimeSeries(path, varname))
         return _trim_location_names(ts)
     elseif format == "jld2"
         return JLD2TimeSeries(path, varname=varname)
@@ -305,13 +409,17 @@ end
 
 # Read a NetCDF variable, leaving out the locations whose values are missing at every
 # time (equal to the file's fill value), which `TimeSeries(NetCDFTimeSeries(...))`
-# refuses to convert. A location that is only partly missing is an error.
-function _load_netcdf_dropping_missing(path::String, varname::String)
+# refuses to convert. `missing_value` additionally counts that number as missing, for
+# variables whose file has no fill-value attribute (e.g. a literal -999). A location
+# that is only partly missing is an error.
+function _load_netcdf_dropping_missing(path::String, varname::String; missing_value=nothing)
     nts = NetCDFTimeSeries(path, varname)
     try
         raw      = nts.nc[nts.quantity][:, :]          # (locations, times), may hold `missing`
-        all_miss = vec(all(ismissing, raw; dims=2))
-        partial  = vec(any(ismissing, raw; dims=2)) .& .!all_miss
+        gap      = isnothing(missing_value) ? ismissing.(raw) :
+                   map(x -> ismissing(x) || x == missing_value, raw)
+        all_miss = vec(all(gap; dims=2))
+        partial  = vec(any(gap; dims=2)) .& .!all_miss
         names    = get_names(nts)
         any(partial) && error(
             "load_data: variable \"$varname\" in $path has locations that are only partly " *

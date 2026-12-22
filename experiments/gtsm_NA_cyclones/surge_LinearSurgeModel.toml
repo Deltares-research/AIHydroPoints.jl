@@ -1,0 +1,224 @@
+# AIHydroPoints run configuration -- full settings reference:
+# https://deltares-research.github.io/AIHydroPoints.jl/settings.html
+format_version = 2
+
+# LinearSurgeModel — surge from wind and pressure, on the residuals of the tide model
+#
+# Two-stage workflow, same events and splits as tide_ProductTideModel.toml:
+#
+#   1. Train the tide model first:   ../../bin/train tide_ProductTideModel.toml
+#      Its [[output_settings.outputs]] have `write_residuals = true`, which writes
+#      observed - predicted tide per split and event to
+#      training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_<split>_<event>.jld2
+#   2. Train this surge model on those residuals:
+#                                    ../../bin/train surge_LinearSurgeModel.toml
+#
+# Target ("surge")     : the residual files of step 1 (JLD2, variable "values"), one per
+#                        event. They are in-sample for the training events, since the tide
+#                        model was fitted on them.
+# Input                : wind (windx, windy, in m/s) and atmospheric pressure (patm, in
+#                        N/m2 = Pa) from the same GTSM files as the tide model, renamed
+#                        to the names the surge model expects (wind_x, wind_y, pressure).
+#                        Wind is converted to wind stress and pressure scaled by the model
+#                        (2e-4 * (p - 1e5)).
+# Events               : file entries that share an `event` id form one event (the
+#                        residual file and the GTSM file of that event); the splits are made
+#                        of different events, and lag windows never cross an event boundary
+#                        (see docs/data_input_settings.md#example-multiple-events).
+#
+# Stations (as for the tide model):
+#   - `drop_missing_locations = true` drops the ~240 GTSM points without output. For
+#     windx/windy these hold the file's fill value at every time. For patm the same points
+#     hold a literal -999 that the file does NOT flag as missing, so `missing_value =
+#     -999.0` tells the loader to count that number as missing too (otherwise -999 Pa
+#     would be fed to the model). `drop_constant_locations` is deliberately NOT used on
+#     wind and pressure: outside the storm's footprint they are legitimately constant
+#     (calm, ambient pressure), and which stations that is differs per event.
+#   Wind and pressure keep ~1300 stations as input. The target has the stations of the
+#   residual files, i.e. without the dry / flat stations that the tide config drops
+#   (~1240 left). Inputs and outputs may differ in stations. `common_locations = true`
+#   (see [data_settings] below) makes all events and splits use the same ones, in the same
+#   order, which `load_data` checks.
+#
+# Model size: the LinearSurgeModel has (3 * input stations * nlags + 1) * output stations
+# parameters: with nlags = 3 (the time step is 10 min, so 30 min of history) and ~1300
+# stations in and ~1240 out that is about 14.6 million. nlags = 6 doubles that and
+# nlags = 12 gives ~60 million; the input tensors grow in the same way.
+#
+# Paths: the NetCDF paths are the ones of tide_ProductTideModel.toml. On Windows write
+# each backslash twice ("p:\\dir\\file.nc") or use forward slashes. The residual paths are
+# relative to this TOML. To add an event, add an entry pair (residual file + GTSM file)
+# with a new `event` id to the right split, in both this file and the tide config.
+#
+# `validation_split` is not used: the validation data is the explicit "validation" split
+# of whole events.
+#
+# Usage:
+#   ../../bin/train surge_LinearSurgeModel.toml
+
+[run_info]
+runid       = "gtsm_NA_cyclones_surge"
+description = "LinearSurgeModel on the ProductTideModel residuals of separate GTSM North Atlantic cyclone events (own train / validation / test events)."
+
+[model_settings]
+model_name = "LinearSurgeModel"
+nlags      = 18
+
+[train_settings]
+nepochs         = 50
+batch_size      = 128
+learning_rate   = 1.0e-3
+lr_decay_factor = 0.4
+lr_decay_epochs = 15
+early_stopping_epochs = 10
+weight_decay    = 1.0e-4
+
+# Use only the stations that all events (of all splits) have, per variable: the input
+# variables and the target may still have different stations.
+[data_settings]
+common_locations = true
+
+[data_settings.model_io]
+input  = ["wind_x", "wind_y", "pressure"]
+target = ["surge"]
+
+# ── Training events ───────────────────────────────────────────────────────────
+[[data_settings.files]]
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Sandy_2012.jld2"
+format    = "jld2"
+split     = "training"
+event     = "Sandy_2012"
+variables = [{name="values", as="surge"}]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Sandy_2012\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations  = true
+missing_value           = -999.0
+split     = "training"
+event     = "Sandy_2012"
+variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
+
+[[data_settings.files]]
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Michael_2018.jld2"
+format    = "jld2"
+split     = "training"
+event     = "Michael_2018"
+variables = [{name="values", as="surge"}]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Michael_2018\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations  = true
+missing_value           = -999.0
+split     = "training"
+event     = "Michael_2018"
+variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
+
+[[data_settings.files]]
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Katrina_2005.jld2"
+format    = "jld2"
+split     = "training"
+event     = "Katrina_2005"
+variables = [{name="values", as="surge"}]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Katrina_2005\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations  = true
+missing_value           = -999.0
+split     = "training"
+event     = "Katrina_2005"
+variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
+
+# ── Validation events ─────────────────────────────────────────────────────────
+# WARNING: in the GTSM file of this event (Isabel_2003) there is no meteorological
+# forcing: windx/windy are exactly 0 and patm is the constant 101325 Pa at every station
+# and time. The surge model therefore sees no input for this validation event, so its
+# validation loss says little. Check that file (or use another validation event).
+[[data_settings.files]]
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_validation_Isabel_2003.jld2"
+format    = "jld2"
+split     = "validation"
+event     = "Isabel_2003"
+variables = [{name="values", as="surge"}]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Isabel_2003\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations  = true
+missing_value           = -999.0
+split     = "validation"
+event     = "Isabel_2003"
+variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
+
+# ── Testing events ────────────────────────────────────────────────────────────
+[[data_settings.files]]
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_testing_Irene_2011.jld2"
+format    = "jld2"
+split     = "testing"
+event     = "Irene_2011"
+variables = [{name="values", as="surge"}]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Irene_2011\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations  = true
+missing_value           = -999.0
+split     = "testing"
+event     = "Irene_2011"
+variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
+
+[[data_settings.files]]
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_testing_Ida_2021.jld2"
+format    = "jld2"
+split     = "testing"
+event     = "Ida_2021"
+variables = [{name="values", as="surge"}]
+
+[[data_settings.files]]
+path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Ida_2021\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
+format    = "netcdf"
+drop_missing_locations  = true
+missing_value           = -999.0
+split     = "testing"
+event     = "Ida_2021"
+variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
+
+# ── Output (written per event) ────────────────────────────────────────────────
+# As for the tide model: ~1300 stations, so the per-station PNG outputs are switched off.
+# Per-station statistics go to stats_<split>_<event>.csv, and plot_stats draws maps of
+# the per-station RMSE and bias in <split>_<event>_stats/. write_series writes the
+# predicted surge of the testing events to series_testing_<event>.nc.
+[output_settings]
+write_summary = true
+series_format = "netcdf"
+
+    [[output_settings.outputs]]
+    split        = "training"
+    write_stats  = true
+    plot_fft          = false
+    plot_scatter      = false
+    write_series = true
+    write_residuals = true
+    plot_timeseries   = false
+
+    [[output_settings.outputs]]
+    split        = "validation"
+    write_stats  = true
+    plot_stats   = true
+    plot_fft          = false
+    plot_scatter      = false
+    write_series = true
+    write_residuals = true
+    plot_timeseries   = false
+
+    [[output_settings.outputs]]
+    split        = "testing"
+    write_stats  = true
+    plot_stats   = true
+    plot_fft          = false
+    plot_scatter      = false
+    write_series = true
+    write_residuals = true
+    plot_timeseries   = false
