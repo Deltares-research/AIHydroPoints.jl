@@ -128,6 +128,92 @@ end
     @test occursin("event 2", err.value.msg)
 end
 
+@testset "residual_format: netcdf / noos / jld2 (ProductTideModel)" begin
+    model_dir = joinpath(temp_dir, "events_residual_formats")
+    mkpath(model_dir)
+    m = ProductTideModel(Dict{String,Any}(
+        "model_name" => "ProductTideModel", "model_dir" => model_dir,
+        "freqs" => ["M2", "S2", "K1"],
+        "model_pars" => Dict{String,Any}("nfeats" => 8, "nlayers" => 2),
+        "out_names" => ["s1", "s2"], "out_lons" => [1.0, 2.0], "out_lats" => [52.0, 53.0],
+        "out_quantity" => "waterlevel", "out_quantities" => ["waterlevel"]))
+    mk(ntimes, start) = Dict{String,TimeSeries}("waterlevel" =>
+        ev_make_event(; nstations=2, ntimes, start, quantity="waterlevel"))
+    ins = [mk(40, DateTime(2020, 1, 1)), mk(25, DateTime(2021, 6, 15, 12))]
+    tgs = [mk(40, DateTime(2020, 1, 1)), mk(25, DateTime(2021, 6, 15, 12))]
+    data = Dict{String,NamedTuple}("testing" => (input=ins, target=tgs, event_ids=["a", "b"]))
+    # residual_format is a global [output_settings] key (like series_format)
+    run(; write_series=false, global_kwargs...) = write_outputs(m, data, ev_settings(
+        [Dict{String,Any}("split" => "testing", "write_residuals" => true,
+                          "write_series" => write_series)];
+        write_summary=false, global_kwargs...))
+    outs = predict(m, ins)
+    expected(i) = get_values(tgs[i]["waterlevel"]) .- get_values(outs[i]["waterlevel"])
+
+    # default: JLD2, as before
+    run()
+    for (i, id) in enumerate(("a", "b"))
+        ts = JLD2TimeSeries(joinpath(model_dir, "residual_testing_$id.jld2"))
+        @test get_quantity(ts) == "waterlevel_residual"
+        @test get_values(ts) ≈ expected(i)
+    end
+
+    # NetCDF: same layout as the series output; the quantity is not in the CF tables, so
+    # the writer warns (and writes anyway)
+    @test_logs (:warn, r"not CF compliant") (:warn, r"not CF compliant") match_mode=:any run(
+        residual_format="netcdf", write_series=true)
+    for (i, id) in enumerate(("a", "b"))
+        path = joinpath(model_dir, "residual_testing_$id.nc")
+        @test isfile(path)
+        ts = TimeSeries(NetCDFTimeSeries(path, "waterlevel_residual"))
+        @test get_quantity(ts) == "waterlevel_residual"
+        @test get_values(ts) ≈ expected(i)
+        @test get_times(ts) == get_times(outs[i]["waterlevel"])
+        @test get_names(ts) == ["s1", "s2"]
+        @test isfile(joinpath(model_dir, "series_testing_$id.nc"))   # series output unchanged
+    end
+
+    # NOOS: one file per station in residual_<label>/
+    run(residual_format="noos")
+    @test sort(readdir(joinpath(model_dir, "residual_testing_a"))) == ["s1.noos", "s2.noos"]
+
+    # residual_path with a single-file format (a continuous split: event splits reject it)
+    custom = joinpath(model_dir, "custom_residual.nc")
+    cont = Dict{String,NamedTuple}("testing" => (input=ins[1], target=tgs[1]))
+    write_outputs(m, cont, ev_settings(
+        [Dict{String,Any}("split" => "testing", "write_residuals" => true,
+                          "residual_path" => custom)];
+        write_summary=false, residual_format="netcdf"))
+    @test get_values(TimeSeries(NetCDFTimeSeries(custom, "waterlevel_residual"))) ≈ expected(1)
+
+    # errors
+    @test_throws ErrorException run(residual_format="csv")
+    @test_throws ErrorException write_outputs(m, cont, ev_settings(
+        [Dict{String,Any}("split" => "testing", "write_residuals" => true,
+                          "residual_path" => custom)];
+        write_summary=false, residual_format="noos"))
+    # a per-entry residual_format is no longer a setting: it is ignored, the global one applies
+    write_outputs(m, cont, ev_settings(
+        [Dict{String,Any}("split" => "testing", "write_residuals" => true,
+                          "residual_format" => "noos")];
+        write_summary=false))
+    @test isfile(joinpath(model_dir, "residual_testing.jld2"))
+end
+
+@testset "residual_format netcdf works for any quantity (surge model)" begin
+    model_dir = joinpath(temp_dir, "events_residual_netcdf_surge")
+    mkpath(model_dir)
+    m = ev_surge_model(model_dir)
+    input, target = ev_surge_event(ntimes=40)
+    data = Dict{String,NamedTuple}("testing" => (input=input, target=target))
+    entry = Dict{String,Any}("split" => "testing", "write_residuals" => true)
+    @test_logs (:warn, r"not CF compliant") (:info, r"Residual written") write_outputs(
+        m, data, ev_settings([entry]; write_summary=false, residual_format="netcdf"))
+    ts = TimeSeries(NetCDFTimeSeries(joinpath(model_dir, "residual_testing.nc"), "surge_residual"))
+    out = predict(m, input)
+    @test get_values(ts) ≈ AIHydroPoints._prediction_errors(out, target, nothing)
+end
+
 @testset "write_outputs on events (ProductTideModel)" begin
     model_dir = joinpath(temp_dir, "events_outputs_tide")
     mkpath(model_dir)

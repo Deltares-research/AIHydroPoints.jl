@@ -264,24 +264,41 @@ function _write_station_series(output::Dict{String, TimeSeries},
         ts_pred = select_timespan(ts_pred, timerange[1], timerange[2])
     end
 
+    _write_series_file(ts_pred, save_dir, "series_$(name)", format)
+end
+
+"""
+    _write_series_file(ts, save_dir, stem, format)
+
+Write `ts` to `save_dir` in `format` (`"netcdf"`, `"jld2"` or `"noos"`), shared by the
+series and residual outputs of `write_outputs`.
+
+- `"netcdf"` / `"jld2"`: single file `<stem>.nc` / `<stem>.jld2`.
+- `"noos"`: one file per station inside `<stem>/`.
+
+Existing files are overwritten.  Returns the path written.
+"""
+function _write_series_file(ts::TimeSeries, save_dir::AbstractString, stem::AbstractString,
+                            format::AbstractString)
     if format == "netcdf"
-        path = joinpath(save_dir, "series_$(name).nc")
+        path = joinpath(save_dir, "$(stem).nc")
         isfile(path) && rm(path)
-        write_to_netcdf(ts_pred, path)
+        write_to_netcdf(ts, path)
     elseif format == "jld2"
-        path = joinpath(save_dir, "series_$(name).jld2")
+        path = joinpath(save_dir, "$(stem).jld2")
         isfile(path) && rm(path)
-        write_to_jld2(ts_pred, path)
+        write_to_jld2(ts, path)
     elseif format == "noos"
-        subdir = joinpath(save_dir, "series_$(name)")
-        isdir(subdir) && rm(subdir; recursive=true)
-        mkpath(subdir)
-        for (i, station) in enumerate(get_names(ts_pred))
-            write_single_noos_file(joinpath(subdir, "$(station).noos"), ts_pred, i)
+        path = joinpath(save_dir, stem)
+        isdir(path) && rm(path; recursive=true)
+        mkpath(path)
+        for (i, station) in enumerate(get_names(ts))
+            write_single_noos_file(joinpath(path, "$(station).noos"), ts, i)
         end
     else
         error("Unknown series_format: \"$format\". Use \"netcdf\", \"jld2\", or \"noos\".")
     end
+    return path
 end
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -49,8 +49,10 @@ format_version = 2
 # so `common_locations = true` below restricts all events to the stations that every
 # event has (~1240 remain), which is what the model needs.
 #
-# The residual files written here (`write_residuals = true`, obs - predicted tide) are the
-# surge target of surge_LinearSurgeModel.toml, so run this config first.
+# The residual files written here (`write_residuals = true`, obs - predicted tide, as
+# NetCDF with `residual_format = "netcdf"`, variable "waterlevel_residual") are the surge
+# target of surge_LinearSurgeModel.toml, so run this config first. The writer warns that
+# these files are not CF compliant (the quantity has no standard name); that is expected.
 #
 # To add an event, copy one of the [[data_settings.files]] blocks of the split it belongs
 # to and give it a new `event` id and path. A split needs at least one event.
@@ -163,6 +165,7 @@ variables = ["waterlevel"]
 [output_settings]
 write_summary = true
 series_format = "netcdf"
+residual_format = "netcdf"
 
     [[output_settings.outputs]]
     split        = "training"

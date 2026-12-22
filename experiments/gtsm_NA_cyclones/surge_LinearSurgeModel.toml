@@ -7,13 +7,15 @@ format_version = 2
 # Two-stage workflow, same events and splits as tide_ProductTideModel.toml:
 #
 #   1. Train the tide model first:   ../../bin/train tide_ProductTideModel.toml
-#      Its [[output_settings.outputs]] have `write_residuals = true`, which writes
-#      observed - predicted tide per split and event to
-#      training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_<split>_<event>.jld2
+#      Its [[output_settings.outputs]] have `write_residuals = true` and
+#      `residual_format = "netcdf"`, which writes observed - predicted tide per split and
+#      event to
+#      training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_<split>_<event>.nc
 #   2. Train this surge model on those residuals:
 #                                    ../../bin/train surge_LinearSurgeModel.toml
 #
-# Target ("surge")     : the residual files of step 1 (JLD2, variable "values"), one per
+# Target ("surge")     : the residual files of step 1 (NetCDF, variable
+#                        "waterlevel_residual", read here as "surge"), one per
 #                        event. They are in-sample for the training events, since the tide
 #                        model was fitted on them.
 # Input                : wind (windx, windy, in m/s) and atmospheric pressure (patm, in
@@ -84,11 +86,11 @@ target = ["surge"]
 
 # ── Training events ───────────────────────────────────────────────────────────
 [[data_settings.files]]
-path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Sandy_2012.jld2"
-format    = "jld2"
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Sandy_2012.nc"
+format    = "netcdf"
 split     = "training"
 event     = "Sandy_2012"
-variables = [{name="values", as="surge"}]
+variables = [{name="waterlevel_residual", as="surge"}]
 
 [[data_settings.files]]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Sandy_2012\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
@@ -100,11 +102,11 @@ event     = "Sandy_2012"
 variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
 
 [[data_settings.files]]
-path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Michael_2018.jld2"
-format    = "jld2"
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Michael_2018.nc"
+format    = "netcdf"
 split     = "training"
 event     = "Michael_2018"
-variables = [{name="values", as="surge"}]
+variables = [{name="waterlevel_residual", as="surge"}]
 
 [[data_settings.files]]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Michael_2018\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
@@ -116,11 +118,11 @@ event     = "Michael_2018"
 variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
 
 [[data_settings.files]]
-path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Katrina_2005.jld2"
-format    = "jld2"
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_training_Katrina_2005.nc"
+format    = "netcdf"
 split     = "training"
 event     = "Katrina_2005"
-variables = [{name="values", as="surge"}]
+variables = [{name="waterlevel_residual", as="surge"}]
 
 [[data_settings.files]]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Katrina_2005\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
@@ -137,11 +139,11 @@ variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="pa
 # and time. The surge model therefore sees no input for this validation event, so its
 # validation loss says little. Check that file (or use another validation event).
 [[data_settings.files]]
-path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_validation_Isabel_2003.jld2"
-format    = "jld2"
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_validation_Isabel_2003.nc"
+format    = "netcdf"
 split     = "validation"
 event     = "Isabel_2003"
-variables = [{name="values", as="surge"}]
+variables = [{name="waterlevel_residual", as="surge"}]
 
 [[data_settings.files]]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Isabel_2003\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
@@ -154,11 +156,11 @@ variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="pa
 
 # ── Testing events ────────────────────────────────────────────────────────────
 [[data_settings.files]]
-path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_testing_Irene_2011.jld2"
-format    = "jld2"
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_testing_Irene_2011.nc"
+format    = "netcdf"
 split     = "testing"
 event     = "Irene_2011"
-variables = [{name="values", as="surge"}]
+variables = [{name="waterlevel_residual", as="surge"}]
 
 [[data_settings.files]]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Irene_2011\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
@@ -170,11 +172,11 @@ event     = "Irene_2011"
 variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="patm", as="pressure"}]
 
 [[data_settings.files]]
-path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_testing_Ida_2021.jld2"
-format    = "jld2"
+path      = "training_output/gtsm_NA_cyclones_tide_ProductTideModel/residual_testing_Ida_2021.nc"
+format    = "netcdf"
 split     = "testing"
 event     = "Ida_2021"
-variables = [{name="values", as="surge"}]
+variables = [{name="waterlevel_residual", as="surge"}]
 
 [[data_settings.files]]
 path      = "p:\\11213404-futura\\01_GTSM\\GTSMv4.1\\computations\\GTSMv4_cutout_northatlantic_tests\\GTSMv4_cutout_northatlantic2_tc_Ida_2021\\output\\gtsm4_cutout_northatlantic2_0000_his.nc"
@@ -193,6 +195,7 @@ variables = [{name="windx", as="wind_x"}, {name="windy", as="wind_y"}, {name="pa
 [output_settings]
 write_summary = true
 series_format = "netcdf"
+residual_format = "netcdf"
 
     [[output_settings.outputs]]
     split        = "training"

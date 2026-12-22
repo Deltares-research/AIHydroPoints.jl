@@ -779,6 +779,11 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
     save_dir = get_settings(model)["model_dir"]
     outputs  = get(output_settings, "outputs",
                    [Dict{String,Any}("split" => "test")])
+    # Format of the residual files, a global setting like `series_format`
+    residual_format = get(output_settings, "residual_format", "jld2")
+    residual_format in ("netcdf", "jld2", "noos") || error(
+        "write_outputs: residual_format = \"$residual_format\". " *
+        "Use \"netcdf\", \"jld2\", or \"noos\".")
 
     for entry in outputs
         split = entry["split"]
@@ -874,11 +879,18 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
                     get_quantity(ts_pred) * "_residual",
                     get_source(ts_true),
                 )
-                resid_path = isnothing(residual_path) ?
-                    joinpath(save_dir, "residual_$(label).jld2") :
-                    residual_path
-                isfile(resid_path) && rm(resid_path)
-                write_to_jld2(ts_resid, resid_path)
+                if isnothing(residual_path)
+                    resid_path = _write_series_file(ts_resid, save_dir, "residual_$(label)",
+                                                    residual_format)
+                else
+                    residual_format == "noos" && error(
+                        "write_outputs: \"residual_path\" is a single file and cannot be " *
+                        "combined with residual_format = \"noos\".")
+                    resid_path = residual_path
+                    isfile(resid_path) && rm(resid_path)
+                    residual_format == "netcdf" ? write_to_netcdf(ts_resid, resid_path) :
+                                                  write_to_jld2(ts_resid, resid_path)
+                end
                 @info "Residual written to $resid_path"
             end
 
