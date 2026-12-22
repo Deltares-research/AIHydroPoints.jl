@@ -3,7 +3,13 @@
 Output is controlled by the optional `[output_settings]` table in the run TOML file.
 It has two levels: global keys that apply to the whole run, and a
 `[[output_settings.outputs]]` array whose entries each describe one output block
-(a full split or a named event window within a split).
+(a full split or a named window within a split).
+
+> **"Event" has two meanings here.** An output entry with a `timerange` selects a
+> *window* inside one continuous series (e.g. a storm within a test year). Separately,
+> a *data split can hold several events*, loaded from file entries that share an
+> `event` key (see [Data input settings](data_input_settings.md#example-multiple-events));
+> see [Outputs for event splits](#outputs-for-event-splits) below.
 
 ---
 
@@ -12,6 +18,7 @@ It has two levels: global keys that apply to the whole run, and a
 | Key | Default | Description |
 |---|---|---|
 | `series_format` | `"netcdf"` | Format for written time-series files. One of `"netcdf"`, `"jld2"`, `"noos"`. |
+| `residual_format` | `"jld2"` | Format of the files written by `write_residuals`, set once for the whole run like `series_format` and with the same writers and file naming: `"jld2"` (`residual_<name>.jld2`, variable `values`), `"netcdf"` (`residual_<name>.nc`) or `"noos"` (one file per station in `residual_<name>/`). The variable is always `<quantity>_residual` (e.g. `waterlevel_residual`; in JLD2 it is stored as `values` with that quantity). The default stays JLD2 so existing runs are unchanged. The NetCDF writer warns that such a file is not CF compliant (the quantity has no standard name or units) but writes it; read it back with `variables = ["waterlevel_residual"]`. A per-entry `residual_path` is a single file and cannot be combined with `"noos"`. |
 | `write_summary` | `true` | Write a `summary.toml` with overall RMSE, model parameter count, and predict time. |
 | `tidal_analysis_constituents` | `"year"` | Constituent set for tidal analysis. String preset (`"year"`, `"month"`) or explicit list. |
 | `tidal_analysis_max_constituents` | `20` | Maximum number of constituents shown in tidal analysis plots. |
@@ -37,7 +44,7 @@ the label in output file names; if omitted, the `split` label is used.
 | `plot_stats` | `false` | Geographic maps of per-station statistics (station lon/lat scatter on an EMODnet bathymetry background) in `<name>_stats/`. `true` maps RMSE + bias; a list (e.g. `["rmse","bias"]`) selects stats. The basemap is fetched once and cached (offline → plotted without background). |
 | `write_stats` | `true` if split is `"testing"`, else `false` | Write per-station statistics (RMSE, bias, correlation) to `stats_<name>.csv`. |
 | `write_series` | `false` | Write predicted time series to `series_<name>.<ext>` in `series_format`. |
-| `write_residuals` | `false` | Write observed − predicted residual series to `residual_<name>.jld2` (or `residual_path`). |
+| `write_residuals` | `false` | Write observed − predicted residual series to `residual_<name>.<ext>` (or `residual_path`), in the global `residual_format`. |
 | `plot_tidal_analysis` | `false` | *(Tide models only.)* Run harmonic analysis on obs and predicted; save per-station amplitude+phase comparison PNGs to `<name>_tidal_analysis/`. Controlled by global keys `tidal_analysis_constituents` and `tidal_analysis_max_constituents`. |
 
 > **Renamed in format version 2:** the plot flags gained a `plot_` prefix
@@ -69,6 +76,36 @@ separated and are easy to browse.
 
 Where `<name>` is the entry's `name` value (defaults to `split`), and `<ext>` is
 determined by `series_format`.
+
+---
+
+## Outputs for event splits
+
+When a split holds several events (its file entries have an `event` key, see
+[Data input settings](data_input_settings.md#example-multiple-events)), an output entry
+for that split is written **event by event**: every output above is produced once per
+event, and the event id is appended to the entry label, so `<name>` becomes
+`<name>_<event_id>` in all file and folder names:
+
+| Output | Path for event `storm_a` of entry `testing` |
+|---|---|
+| Time-series plot | `testing_storm_a_timeseries/<station>.png` |
+| Statistics | `stats_testing_storm_a.csv` |
+| Predicted series | `series_testing_storm_a.<ext>` |
+| Residuals | `residual_testing_storm_a.jld2` (`.nc` / directory with the global `residual_format`) |
+
+(Characters that are not allowed in file names, such as `/`, `:` or spaces, are replaced
+by `_`.)  A continuous split is unchanged.  Specific to event splits:
+
+- `summary.toml` gets `rmse_<name>`, the RMSE pooled over all values of all events, plus
+  one `rmse_<name>_<event_id>` per event; `predict_time_<name>_s` covers all events.
+- `timerange` and `residual_path` are an error on an entry for an event split (a window
+  or a single file does not make sense across events); `plot_stats` maps are written per
+  event like the other outputs.
+- An event with fewer time steps than the model needs for one sample (`nlags`) is an
+  error, since it cannot be predicted.
+
+See `examples/LinearSurgeModel_events.toml` and `examples/predict_LinearSurgeModel_events.toml`.
 
 ---
 
@@ -129,5 +166,5 @@ The `[[output_settings.outputs]]` design is implemented in
 | Per-station stat maps | `plot_stats` | `_plot_station_stats`; `plot_map` (cached EMODnet WMS bathymetry) + `scatter!`; RMSE/bias maps |
 | Per-station stats | `write_stats` | `_write_station_stats`; uses `MultiTimeSeries.compute_statistics`; writes CSV |
 | Series output | `write_series` | `_write_station_series`; supports `"netcdf"`, `"jld2"`, `"noos"` |
-| Run summary | `write_summary` | writes `summary.toml` with `runid`, `description`, `model_name`, `out_quantities`, `n_params`, `train_time_s`, `rmse_<name>` (respects `timerange`), `predict_time_<name>_s` |
+| Run summary | `write_summary` | writes `summary.toml` with `runid`, `description`, `model_name`, `out_quantities`, `n_params`, `train_time_s`, `rmse_<name>` (respects `timerange`), `predict_time_<name>_s`; for event splits `rmse_<name>` is pooled over the events and `rmse_<name>_<event_id>` is added per event |
 | `timerange` per entry | `timerange` | ISO-8601 strings; restricts all outputs (plots, stats, and summary RMSE) to the specified window |

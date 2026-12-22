@@ -19,7 +19,7 @@ not saved with the model — they are only needed during training.
 | `weight_decay` | `Float64` | `0.0` | L2 weight-decay coefficient (`0` = off). When `> 0`, Adam is wrapped in `OptimiserChain(WeightDecay, Adam)`. |
 | `early_stopping_epochs` | `Int` | `5` | Stop once validation RMSE has not improved for this many consecutive epochs (requires validation data; omit to disable). |
 | `checkpoints` | `Vector{Int}` | *(omit to disable)* | Epoch numbers at which to save a model snapshot. |
-| `validation_split` | `Float64` | `0.0` | Fraction of the training series (from the end) held out for validation loss (0 = disabled). An explicit `split = "validation"` data file takes priority over this. |
+| `validation_split` | `Float64` | `0.0` | Fraction of the training series (from the end) held out for validation loss (0 = disabled). With a training split made of [events](data_input_settings.md#example-multiple-events) it is a fraction of the *events* instead: the last `ceil(validation_split * nevents)` whole events are held out (at least one, always leaving one for training); a single event falls back to the tail of its samples. An explicit `split = "validation"` data file takes priority over this. |
 | `input_noise_std` | `Float64` | `0.0` | Std of Gaussian noise added to every input tensor per batch during training (data augmentation; `0` = off). |
 
 > **Renamed in format version 2:** `nbatches` → `batch_size`, `lr_decay_rate` →

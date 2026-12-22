@@ -161,3 +161,27 @@ function validate_and_augment_settings!(
 
     return nothing
 end
+
+"""
+    validate_and_augment_settings!(
+        all_settings::Dict{String,Any},
+        train_input::Vector{<:Dict{String,TimeSeries}},
+        train_target::Vector{<:Dict{String,TimeSeries}},
+    )
+
+Event form: every event must provide the same variables and locations (checked by
+`load_data`, and again by `preprocess`), so the metadata is derived from the first
+event and the checks and defaults of the single-series method apply unchanged.
+"""
+function validate_and_augment_settings!(
+    all_settings::Dict{String,Any},
+    train_input::_EventData,
+    train_target::_EventData,
+)
+    isempty(train_target) &&
+        error("validate_and_augment_settings!: train_target has no events")
+    length(train_input) == length(train_target) ||
+        error("validate_and_augment_settings!: got $(length(train_input)) input events " *
+              "but $(length(train_target)) target events")
+    return validate_and_augment_settings!(all_settings, first(train_input), first(train_target))
+end

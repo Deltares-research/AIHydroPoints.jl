@@ -237,3 +237,131 @@ end
     @test occursin("missing", err.value.msg)
     @test occursin("w3", err.value.msg)
 end
+
+# ──────────────────────────────────────────────────────────────────────────────
+# events — Vector{Dict{String,TimeSeries}}
+# ──────────────────────────────────────────────────────────────────────────────
+
+@testset "LinearSurgeModel events preprocess" begin
+    nwind = 3; nstations = 2; nlags = 4
+    m = LinearSurgeModel(make_lsm_settings(nstations=nstations, nwind=nwind, nlags=nlags))
+    n1 = 30; n2 = 18   # events of different length
+    in1  = make_surge_input(nwind=nwind, ntimes=n1)
+    in2  = make_surge_input(nwind=nwind, ntimes=n2)
+    tg1  = make_surge_target(nstations=nstations, ntimes=n1)
+    tg2  = make_surge_target(nstations=nstations, ntimes=n2)
+    nv1  = n1 - nlags + 1
+    nv2  = n2 - nlags + 1
+
+    x1, y1 = preprocess(m, in1, tg1)
+    x2, y2 = preprocess(m, in2, tg2)
+
+    @testset "one event equals the Dict path" begin
+        x, y = preprocess(m, [in1], [tg1])
+        @test x == x1
+        @test y == y1
+    end
+
+    @testset "two events are the concatenation of the single events" begin
+        x, y = preprocess(m, [in1, in2], [tg1, tg2])
+        @test x isa Tuple && length(x) == 1
+        @test size(x[1]) == (3 * nwind * nlags, nv1 + nv2)
+        @test size(y) == (nstations, nv1 + nv2)
+        @test x[1] == hcat(x1[1], x2[1])
+        @test y == hcat(y1, y2)
+    end
+
+    @testset "no window crosses an event boundary" begin
+        # event 2 forcing is huge, so any window leaking into event 1 would show it
+        big(q) = make_ts(fill(1000f0, nwind, n2), q)
+        in_big = Dict{String, TimeSeries}("stress_x" => big("stress_x"),
+                                          "stress_y" => big("stress_y"),
+                                          "pressure" => make_ts(fill(1f5, nwind, n2), "pressure"))
+        x, _ = preprocess(m, [in1, in_big], [tg1, tg2])
+        @test all(abs.(x[1][:, 1:nv1]) .< 100)
+        @test all(maximum(abs, x[1][:, nv1+1:end]; dims=1) .== 1000)
+    end
+
+    @testset "short event is skipped with a warning" begin
+        in_short = make_surge_input(nwind=nwind, ntimes=nlags - 1)
+        tg_short = make_surge_target(nstations=nstations, ntimes=nlags - 1)
+        local x, y
+        @test_logs (:warn, r"skipping event 2") begin
+            x, y = preprocess(m, [in1, in_short], [tg1, tg_short])
+        end
+        @test x == x1
+        @test y == y1
+        @test_logs (:warn, r"skipping event 1") @test_throws ErrorException preprocess(m, [in_short], [tg_short])
+    end
+
+    @testset "errors" begin
+        @test_throws ErrorException preprocess(m, [in1, in2], [tg1])
+        @test_throws ErrorException preprocess(m, typeof(in1)[], typeof(tg1)[])
+
+        # events with the same stations in another order, or at other coordinates
+        ts = tg2["surge"]
+        reordered = Dict{String, TimeSeries}("surge" => TimeSeries(
+            get_values(ts), get_times(ts), reverse(get_names(ts)), reverse(get_longitudes(ts)),
+            reverse(get_latitudes(ts)), get_quantity(ts), get_source(ts)))
+        err = @test_throws ErrorException preprocess(m, [in1, in2], [tg1, reordered])
+        @test occursin("different order", err.value.msg)
+        @test occursin("event 2", err.value.msg)
+        moved = Dict{String, TimeSeries}("surge" => TimeSeries(
+            get_values(ts), get_times(ts), get_names(ts), get_longitudes(ts) .+ 1.0,
+            get_latitudes(ts), get_quantity(ts), get_source(ts)))
+        err = @test_throws ErrorException preprocess(m, [in1, in2], [tg1, moved])
+        @test occursin("other coordinates", err.value.msg)
+    end
+end
+
+@testset "LinearSurgeModel events predict" begin
+    nwind = 3; nstations = 2; nlags = 4
+    m   = LinearSurgeModel(make_lsm_settings(nstations=nstations, nwind=nwind, nlags=nlags))
+    in1 = make_surge_input(nwind=nwind, ntimes=30)
+    in2 = make_surge_input(nwind=nwind, ntimes=18)
+
+    outputs = predict(m, [in1, in2])
+
+    @test outputs isa Vector{Dict{String, TimeSeries}}
+    @test length(outputs) == 2
+    @test size(outputs[1]["surge"].values, 2) == 30 - nlags + 1
+    @test size(outputs[2]["surge"].values, 2) == 18 - nlags + 1
+    @test outputs[1]["surge"].values == predict(m, in1)["surge"].values
+    @test outputs[2]["surge"].values == predict(m, in2)["surge"].values
+
+    # a too-short event is an error: the result must stay aligned with the events
+    in_short = make_surge_input(nwind=nwind, ntimes=nlags - 1)
+    err = @test_throws ErrorException predict(m, [in1, in_short])
+    @test occursin("event 2", err.value.msg)
+end
+
+@testset "LinearSurgeModel events train_model!" begin
+    nwind = 3; nstations = 2; nlags = 4
+    settings = Dict{String, Any}("nlocations_output" => nstations,
+                                 "nlocations_input" => nwind, "nlags" => nlags)
+    m  = LinearSurgeModel(settings)
+    ins = [make_surge_input(nwind=nwind, ntimes=n) for n in (50, 40, 30)]
+    tgs = [make_surge_target(nstations=nstations, ntimes=n) for n in (50, 40, 30)]
+
+    # without validation
+    ts = TrainingSettings(nepochs=3, batch_size=16, learning_rate=1e-3)
+    train_losses, val_losses = train_model!(m, ts, ins, tgs)
+    @test length(train_losses) == 3
+    @test all(isfinite, train_losses)
+    @test isempty(val_losses)
+    @test m.settings["out_names"] == get_names(tgs[1]["surge"])
+
+    # validation_split holds out whole events (last of three -> one event)
+    m2 = LinearSurgeModel(Dict{String, Any}("nlocations_output" => nstations,
+                                            "nlocations_input" => nwind, "nlags" => nlags))
+    ts_val = TrainingSettings(nepochs=3, batch_size=16, learning_rate=1e-3, validation_split=0.3)
+    train_losses, val_losses = train_model!(m2, ts_val, ins, tgs)
+    @test length(train_losses) == 3
+    @test length(val_losses) == 3
+    @test all(isfinite, val_losses)
+
+    # a trained model predicts every event
+    outputs = predict(m2, ins)
+    @test length(outputs) == 3
+    @test size(outputs[3]["surge"].values, 2) == 30 - nlags + 1
+end

@@ -101,6 +101,59 @@ function predict(model::AbstractFluxModel, input::Dict{String, TimeSeries})
 end
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Events — a dataset of several separate periods
+# ──────────────────────────────────────────────────────────────────────────────
+
+# `_EventData` (a vector of per-event dicts) is defined in data_loading.jl.
+
+# Either one continuous series dict or a vector of event dicts.
+const _SeriesData = Union{Dict{String, TimeSeries}, _EventData}
+
+# The first series dict of `data`: itself for a single series, event 1 for events.
+_first_event(data::Dict{String, TimeSeries}) = data
+_first_event(data::_EventData) = first(data)
+
+"""
+    _event_ntimes(event::Dict{String, TimeSeries}) -> Int
+
+Number of time steps of an event (all its series share one time axis).
+"""
+_event_ntimes(event::Dict{String, TimeSeries}) = length(get_times(first(values(event))))
+
+"""
+    _event_min_ntimes(model::AbstractFluxModel) -> Int
+
+Fewest time steps an event needs to yield at least one sample: `nlags` for the
+lag-window models, 1 for models without a `"nlags"` setting (e.g. tide models).
+"""
+_event_min_ntimes(model::AbstractFluxModel) = get(get_settings(model), "nlags", 1)
+
+"""
+    predict(model::AbstractFluxModel, events::Vector{<:Dict{String, TimeSeries}})
+        -> Vector{Dict{String, TimeSeries}}
+
+Event form of `predict`: run the single-series `predict` on every event and return
+the outputs in the same order.  Windows are built inside each event, so none can
+cross an event boundary.  An event too short to give a sample (fewer than
+`nlags` time steps) is an error, so that the result stays aligned with `events`.
+"""
+function predict(model::AbstractFluxModel, events::_EventData)
+    _check_event_ntimes(model, events)
+    return [predict(model, event) for event in events]
+end
+
+# Error unless every event has enough time steps for at least one sample.
+function _check_event_ntimes(model::AbstractFluxModel, events::_EventData)
+    nmin = _event_min_ntimes(model)
+    for (i, event) in enumerate(events)
+        _event_ntimes(event) >= nmin || error(
+            "predict: event $i has $(_event_ntimes(event)) time steps, fewer than the " *
+            "$nmin needed for one sample.")
+    end
+    return nothing
+end
+
+# ──────────────────────────────────────────────────────────────────────────────
 # train_model! — one generic loop for all AbstractFluxModel families
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -126,6 +179,105 @@ the validation split reuse the same values.
 function preprocess(model::AbstractFluxModel, input::Dict{String, TimeSeries},
                     target::Dict{String, TimeSeries})
     error("train-form preprocess(model, input, target) not implemented for $(typeof(model))")
+end
+
+"""
+    _check_event_series(events, role)
+
+Error unless every event has the same variables and the same location names (in the
+same order) as event 1.  `load_data` already guarantees this; the check protects
+callers that build the event vectors themselves.
+"""
+function _check_event_series(events::_EventData, role::AbstractString)
+    ref = first(events)
+    for (i, event) in enumerate(events)
+        Set(keys(event)) == Set(keys(ref)) || error(
+            "preprocess: $role event $i has variables $(sort(collect(keys(event)))) " *
+            "but event 1 has $(sort(collect(keys(ref)))).")
+        for (k, ts) in event
+            problem = _location_mismatch(ts, ref[k])
+            isnothing(problem) || error(
+                "preprocess: $role variable \"$k\" of event $i has different locations " *
+                "than event 1: $problem. " * _EVENT_LOCATIONS_HINT)
+        end
+    end
+    return nothing
+end
+
+"""
+    _cat_last(parts) -> Array or Tuple
+
+Concatenate per-event preprocess results along the last (batch-time / sample) axis.
+`parts` is a vector of arrays, or of equally long tuples of arrays (recursing into
+nested tuples, like the input tuple `x`).
+"""
+_cat_last(parts::AbstractVector{<:AbstractArray}) = cat(parts...; dims=ndims(first(parts)))
+_cat_last(parts::AbstractVector{<:Tuple}) =
+    ntuple(i -> _cat_last([p[i] for p in parts]), length(first(parts)))
+
+"""
+    preprocess(model, inputs::Vector{<:Dict{String, TimeSeries}},
+               targets::Vector{<:Dict{String, TimeSeries}}) -> (x::Tuple, y)
+
+Event form of the train-form `preprocess`: run the single-series train-form
+`preprocess` on every event and concatenate the samples along the last axis of
+every tensor in `x` and of `y`.  Samples are independent (each lag window is built
+inside one event), so events of different lengths need no padding and no window
+crosses an event boundary.
+
+An event with fewer time steps than the model needs for one sample (`nlags`) is
+skipped with a warning; it is an error if no event remains.
+
+Any train-time fitted state (e.g. Z-score statistics, stored in the model settings
+by the first call) is currently fitted on the first event only.
+"""
+function preprocess(model::AbstractFluxModel, inputs::_EventData, targets::_EventData)
+    length(inputs) == length(targets) || error(
+        "preprocess: got $(length(inputs)) input events but $(length(targets)) target events.")
+    isempty(inputs) && error("preprocess: no events given.")
+    _check_event_series(inputs,  "input")
+    _check_event_series(targets, "target")
+    nmin  = _event_min_ntimes(model)
+    parts = Tuple[]
+    for (i, (input, target)) in enumerate(zip(inputs, targets))
+        if _event_ntimes(input) < nmin
+            @warn "preprocess: skipping event $i, it has $(_event_ntimes(input)) time " *
+                  "steps, fewer than the $nmin needed for one sample."
+            continue
+        end
+        push!(parts, preprocess(model, input, target))
+    end
+    isempty(parts) && error("preprocess: no event has the $nmin time steps needed for one sample.")
+    x = _cat_last([p[1] for p in parts])
+    y = _cat_last([p[2] for p in parts])
+    return x, y
+end
+
+"""
+    _split_validation_events(input, target, frac)
+        -> (train_input, train_target, val_input, val_target)
+
+Hold out validation data **by event**, before preprocessing: the last
+`ceil(frac * nevents)` events (at least one, always leaving at least one training
+event) become the validation set.  Splitting after preprocessing would cut an event
+in two and, because neighbouring lag windows overlap, leak training samples into
+validation.
+
+For a single series, for `frac <= 0`, or for a single event, nothing is split and
+`val_input`/`val_target` are `nothing`; `train_model!` then falls back to holding out
+the tail of the samples.
+"""
+_split_validation_events(input::Dict{String, TimeSeries}, target::Dict{String, TimeSeries},
+                         frac::Real) = (input, target, nothing, nothing)
+
+function _split_validation_events(input::_EventData, target::_EventData, frac::Real)
+    length(input) == length(target) || error(
+        "train_model!: got $(length(input)) input events but $(length(target)) target events.")
+    n = length(input)
+    (frac <= 0 || n < 2) && return (input, target, nothing, nothing)
+    n_val   = clamp(ceil(Int, frac * n), 1, n - 1)
+    n_train = n - n_val
+    return (input[1:n_train], target[1:n_train], input[n_train+1:end], target[n_train+1:end])
 end
 
 """
@@ -162,21 +314,64 @@ weights rather than whatever the final epoch happened to be — the two can
 differ substantially when training doesn't converge monotonically. With no
 validation data, or no `model_dir`, there is no persisted "best" to reload
 and `model` is left at its final-epoch state, as before.
+
+For several separate periods use the event form (vectors of dicts), see
+`train_model!(model, train_settings, inputs::Vector, targets::Vector)`.
 """
 function train_model!(model::AbstractFluxModel, train_settings::TrainingSettings,
                       input::Dict{String, TimeSeries}, target::Dict{String, TimeSeries};
-                      val_input::Union{Dict{String,TimeSeries},Nothing}  = nothing,
-                      val_target::Union{Dict{String,TimeSeries},Nothing} = nothing)
+                      val_input::Union{_SeriesData,Nothing}  = nothing,
+                      val_target::Union{_SeriesData,Nothing} = nothing)
+    return _train_model!(model, train_settings, input, target, val_input, val_target)
+end
+
+"""
+    train_model!(model::AbstractFluxModel, train_settings::TrainingSettings,
+                 inputs::Vector{<:Dict{String, TimeSeries}},
+                 targets::Vector{<:Dict{String, TimeSeries}};
+                 val_input=nothing, val_target=nothing)
+        -> (Vector{Float32}, Vector{Float32})
+
+Event form of `train_model!` (one `Dict{String, TimeSeries}` per event, see
+`load_data`).  The samples of all events are concatenated for training, see the
+event form of `preprocess`.
+
+With `validation_split > 0` and no explicit `val_input`/`val_target`, whole events
+are held out for validation (the last `ceil(validation_split * nevents)`, see
+`_split_validation_events`) before preprocessing, instead of the tail of the samples.
+With a single event it falls back to the sample tail.  Explicit validation data (a
+dict or a vector of events) takes priority.  Everything else works as for a single
+series; the output metadata comes from the first event.
+"""
+function train_model!(model::AbstractFluxModel, train_settings::TrainingSettings,
+                      input::_EventData, target::_EventData;
+                      val_input::Union{_SeriesData,Nothing}  = nothing,
+                      val_target::Union{_SeriesData,Nothing} = nothing)
+    return _train_model!(model, train_settings, input, target, val_input, val_target)
+end
+
+# Shared implementation of both `train_model!` forms (single series and events).
+function _train_model!(model::AbstractFluxModel, train_settings::TrainingSettings,
+                       input::_SeriesData, target::_SeriesData,
+                       val_input::Union{_SeriesData,Nothing},
+                       val_target::Union{_SeriesData,Nothing})
 
     settings = get_settings(model)
 
     # Populate output metadata from target if not yet present
     if !haskey(settings, "out_names")
-        ts_ref = first(values(target))
+        ts_ref = first(values(_first_event(target)))
         settings["out_names"]    = get_names(ts_ref)
         settings["out_lons"]     = Float64.(get_longitudes(ts_ref))
         settings["out_lats"]     = Float64.(get_latitudes(ts_ref))
         settings["out_quantity"] = get_quantity(ts_ref)
+    end
+
+    # Events: hold out whole events for validation BEFORE preprocessing (no-op for a
+    # single series or when explicit validation data is given).
+    if isnothing(val_input)
+        input, target, val_input, val_target =
+            _split_validation_events(input, target, train_settings.validation_split)
     end
 
     # Build train tensors (per-family train-form preprocess). y is 2-D with the
@@ -512,11 +707,67 @@ get_settings(m::MyFluxModel)   = m.settings
 # ──────────────────────────────────────────────────────────────────────────────
 
 """
+    _output_units(model, split_data, name, entry) -> Vector{NamedTuple}
+
+The pieces `write_outputs` produces outputs for, as `(label, input, target)`:
+a continuous split is one unit labelled `name` (so file names are unchanged); a split
+holding events (see `load_data`) is one unit per event, labelled `<name>_<event_id>`
+(characters not allowed in file names are replaced by `_`).
+
+Errors for an event split when the entry has a `timerange` or a `residual_path`
+(a window or a single file does not make sense across events), or when an event is too
+short for the model to predict.
+"""
+function _output_units(model::AbstractFluxModel, split_data, name::AbstractString,
+                       entry::AbstractDict)
+    if !(split_data.input isa _EventData)
+        return [(label=name, input=split_data.input, target=split_data.target)]
+    end
+    for key in ("timerange", "residual_path")
+        haskey(entry, key) && error(
+            "write_outputs: output entry \"$name\" sets \"$key\", which is not supported " *
+            "for a split that holds events.")
+    end
+    _check_event_ntimes(model, split_data.input)
+    ids = hasproperty(split_data, :event_ids) ? split_data.event_ids :
+          ["event_$i" for i in eachindex(split_data.input)]
+    return [(label=replace("$(name)_$(id)", r"[\\/:*?\"<>|\s]" => "_"), input=i, target=t)
+            for (id, i, t) in zip(ids, split_data.input, split_data.target)]
+end
+
+"""
+    _prediction_errors(output, target, timerange) -> Matrix
+
+`observed - predicted` for the first key of `output`, with the target aligned to the
+prediction times (and restricted to `timerange` when given).
+"""
+function _prediction_errors(output::Dict{String, TimeSeries},
+                            target::Dict{String, TimeSeries}, timerange)
+    out_key  = first(keys(output))
+    ts_pred  = output[out_key]
+    ts_true  = target[out_key]
+    t_start  = get_times(ts_pred)[1]
+    t_end    = get_times(ts_pred)[end]
+    ts_true  = select_timespan(ts_true, t_start, t_end)
+    if !isnothing(timerange)
+        ts_pred = select_timespan(ts_pred, timerange[1], timerange[2])
+        ts_true = select_timespan(ts_true, timerange[1], timerange[2])
+    end
+    return get_values(ts_true) .- get_values(ts_pred)
+end
+
+"""
     write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
 
 Generate outputs for all entries in `all_settings["output_settings"]["outputs"]`.
 `data` is the dict returned by `load_data`.  Each entry selects a split (and
 optionally a `timerange` sub-window) and controls which outputs to produce.
+
+A split that holds events (see `load_data`) is written event by event: every output
+helper runs once per event, with the entry label extended to `<name>_<event_id>` in
+all file and folder names (see `_output_units`).  `summary.toml` then gets the RMSE
+pooled over all events as `rmse_<name>` plus one `rmse_<name>_<event_id>` per event.
+A `timerange` or `residual_path` on an entry of an event split is an error.
 
 `all_settings` is the full settings dict so that other sections (e.g.
 `model_settings`, `train_settings`) are available for summary logging.
@@ -528,6 +779,11 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
     save_dir = get_settings(model)["model_dir"]
     outputs  = get(output_settings, "outputs",
                    [Dict{String,Any}("split" => "test")])
+    # Format of the residual files, a global setting like `series_format`
+    residual_format = get(output_settings, "residual_format", "jld2")
+    residual_format in ("netcdf", "jld2", "noos") || error(
+        "write_outputs: residual_format = \"$residual_format\". " *
+        "Use \"netcdf\", \"jld2\", or \"noos\".")
 
     for entry in outputs
         split = entry["split"]
@@ -535,6 +791,7 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
 
         name      = get(entry, "name",      split)
         timerange = get(entry, "timerange", nothing)
+        units     = _output_units(model, data[split], name, entry)
 
         do_timeseries     = get(entry, "plot_timeseries",     split == "testing")
         do_fft            = get(entry, "plot_fft",            false)
@@ -554,54 +811,57 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
 
         if do_timeseries || do_fft || do_scatter || do_stats_map || do_stats ||
                 do_series || do_tidal_analysis || do_residuals
-            out = predict(model, data[split].input)
+          for unit in units
+            label  = unit.label
+            target = unit.target
+            out    = predict(model, unit.input)
 
             if do_timeseries
-                subdir = joinpath(save_dir, "$(name)_timeseries")
+                subdir = joinpath(save_dir, "$(label)_timeseries")
                 mkpath(subdir)
-                _plot_station_series(out, data[split].target, subdir;
+                _plot_station_series(out, target, subdir;
                                      timerange = timerange)
             end
 
             if do_fft
-                subdir = joinpath(save_dir, "$(name)_fft")
+                subdir = joinpath(save_dir, "$(label)_fft")
                 mkpath(subdir)
-                _plot_station_fft(out, data[split].target, subdir;
+                _plot_station_fft(out, target, subdir;
                                   timerange = timerange)
             end
 
             if do_scatter
-                subdir = joinpath(save_dir, "$(name)_scatter")
+                subdir = joinpath(save_dir, "$(label)_scatter")
                 mkpath(subdir)
-                _plot_station_scatter(out, data[split].target, subdir;
+                _plot_station_scatter(out, target, subdir;
                                       timerange = timerange,
                                       add_fit = scatter_add_fit,
                                       add_qq  = scatter_add_qq)
             end
 
             if do_stats_map
-                subdir = joinpath(save_dir, "$(name)_stats")
+                subdir = joinpath(save_dir, "$(label)_stats")
                 mkpath(subdir)
-                _plot_station_stats(out, data[split].target, subdir;
+                _plot_station_stats(out, target, subdir;
                                     stats = stats_list, timerange = timerange)
             end
 
             if do_stats
-                _write_station_stats(out, data[split].target,
-                                     joinpath(save_dir, "stats_$(name).csv");
+                _write_station_stats(out, target,
+                                     joinpath(save_dir, "stats_$(label).csv");
                                      timerange = timerange)
             end
 
             if do_series
                 fmt = get(output_settings, "series_format", "netcdf")
-                _write_station_series(out, data[split].target, save_dir, name, fmt;
+                _write_station_series(out, target, save_dir, label, fmt;
                                       timerange = timerange)
             end
 
             if do_residuals
                 out_key  = first(keys(out))
                 ts_pred  = out[out_key]
-                ts_true  = data[split].target[out_key]
+                ts_true  = target[out_key]
                 t_start  = get_times(ts_pred)[1]
                 t_end    = get_times(ts_pred)[end]
                 ts_true  = select_timespan(ts_true, t_start, t_end)
@@ -619,25 +879,33 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
                     get_quantity(ts_pred) * "_residual",
                     get_source(ts_true),
                 )
-                resid_path = isnothing(residual_path) ?
-                    joinpath(save_dir, "residual_$(name).jld2") :
-                    residual_path
-                isfile(resid_path) && rm(resid_path)
-                write_to_jld2(ts_resid, resid_path)
+                if isnothing(residual_path)
+                    resid_path = _write_series_file(ts_resid, save_dir, "residual_$(label)",
+                                                    residual_format)
+                else
+                    residual_format == "noos" && error(
+                        "write_outputs: \"residual_path\" is a single file and cannot be " *
+                        "combined with residual_format = \"noos\".")
+                    resid_path = residual_path
+                    isfile(resid_path) && rm(resid_path)
+                    residual_format == "netcdf" ? write_to_netcdf(ts_resid, resid_path) :
+                                                  write_to_jld2(ts_resid, resid_path)
+                end
                 @info "Residual written to $resid_path"
             end
 
             if do_tidal_analysis
-                subdir = joinpath(save_dir, "$(name)_tidal_analysis")
+                subdir = joinpath(save_dir, "$(label)_tidal_analysis")
                 mkpath(subdir)
                 clist_spec = get(output_settings, "tidal_analysis_constituents", "year")
                 clist = clist_spec isa Vector ? clist_spec : constituent_list(clist_spec)
                 max_c = get(output_settings, "tidal_analysis_max_constituents", 20)
-                _plot_station_tidal_analysis(out, data[split].target, subdir;
+                _plot_station_tidal_analysis(out, target, subdir;
                                              const_list       = clist,
                                              max_constituents = max_c,
                                              timerange        = timerange)
             end
+          end
         end
     end
 
@@ -659,23 +927,25 @@ function write_outputs(model::AbstractFluxModel, data::Dict, all_settings::Dict)
             haskey(data, split) || continue
             name      = get(entry, "name", split)
             timerange = get(entry, "timerange", nothing)
+            units     = _output_units(model, data[split], name, entry)
 
-            t0  = time()
-            out = predict(model, data[split].input)
+            t0   = time()
+            outs = [predict(model, unit.input) for unit in units]
             summary["predict_time_$(name)_s"] = round(time() - t0; digits=3)
 
-            out_key  = first(keys(out))
-            ts_pred  = out[out_key]
-            ts_true  = data[split].target[out_key]
-            t_start  = get_times(ts_pred)[1]
-            t_end    = get_times(ts_pred)[end]
-            ts_true  = select_timespan(ts_true, t_start, t_end)
-            if !isnothing(timerange)
-                ts_pred = select_timespan(ts_pred, timerange[1], timerange[2])
-                ts_true = select_timespan(ts_true, timerange[1], timerange[2])
+            # RMSE pooled over all values of all events (one unit for a continuous split)
+            all_errors = [_prediction_errors(out, unit.target, timerange)
+                          for (unit, out) in zip(units, outs)]
+            if length(units) == 1
+                summary["rmse_$(name)"] = round(sqrt(mean(abs2, only(all_errors))); digits=6)
+            else
+                for (unit, errors) in zip(units, all_errors)
+                    summary["rmse_$(unit.label)"] = round(sqrt(mean(abs2, errors)); digits=6)
+                end
+                sumsq = sum(e -> sum(abs2, Float64.(e)), all_errors)
+                count = sum(length, all_errors)
+                summary["rmse_$(name)"] = round(sqrt(sumsq / count); digits=6)
             end
-            errors   = get_values(ts_true) .- get_values(ts_pred)
-            summary["rmse_$(name)"] = round(sqrt(mean(abs2, errors)); digits=6)
         end
 
         toml_write(joinpath(save_dir, "summary.toml"), summary; overwrite=true)

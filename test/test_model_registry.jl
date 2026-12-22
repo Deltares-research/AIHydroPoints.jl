@@ -107,6 +107,12 @@ end
     @test_throws ErrorException create_model(ms, Dict{String,TimeSeries}())
 end
 
+@testset "create_model accepts events" begin
+    ms = mr_augmented_settings("LinearSurgeModel")
+    events = [Dict{String,TimeSeries}("stress_x" => mr_make_ts(2, 20, "stress_x"))]
+    @test create_model(ms, events) isa LinearSurgeModel
+end
+
 # ── validate_and_augment_settings! calls the hook ────────────────────────────
 
 # Dummy model type used only to test the validate_model_settings! hook,

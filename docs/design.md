@@ -78,6 +78,27 @@ the correct shape and metadata (times, station names, coordinates).
 `postprocess!` fills those matrices in-place — this avoids storing metadata as
 a side-effect on the model struct and keeps `TimeSeries` allocation in one place.
 
+### Events — a vector of series dicts
+
+A dataset of several separate periods (events) is a `Vector{Dict{String,TimeSeries}}`:
+each event is an ordinary `Dict` (key = variable name), see
+[Data input settings](data_input_settings.md#example-multiple-events). Two generic
+methods handle it without any change to the concrete models:
+
+- `predict(model, events)` runs the single-series `predict` per event and returns a
+  `Vector{Dict{String,TimeSeries}}` in the same order.
+- `preprocess(model, inputs, targets)` runs the single-series train-form `preprocess`
+  per event and concatenates the samples along the last axis of every tensor in `x`
+  and of `y` (`_cat_last`).
+
+Samples are independent — every lag window is built inside one event — so events of
+different lengths need no padding and no window crosses an event boundary. An event
+shorter than `nlags` is skipped with a warning in `preprocess` and is an error in
+`predict` (so the result stays aligned with `events`). Tide models have no lag windows
+and take their Doodson phases from the absolute timestamps, so events at arbitrary
+dates work. Train-time fitted state (the Z-score statistics of the interaction models)
+is currently fitted on the first event only.
+
 ### Tensor layout — per-model, not unified
 
 There is **no single imposed tensor shape** at this level (see
@@ -204,6 +225,16 @@ train_losses, val_losses = train_model!(model, train_settings, input, target)
 held out for validation and `val_losses` is populated; otherwise it is empty.
 Training progress is shown via a `ProgressMeter` bar with per-epoch RMSE, and
 `@info` lines are emitted every `nepochs ÷ 10` epochs.
+
+`input` and `target` may also be vectors of event dicts (see
+[Events](#events-a-vector-of-series-dicts)).  The samples of all events are
+concatenated; with `validation_split > 0` whole events are held out for validation
+(the last `ceil(validation_split * nevents)`, `_split_validation_events`) **before**
+preprocessing, so no lag window straddles the split and fitted statistics come from
+the training events only.  A single event falls back to the sample tail, and explicit
+`val_input`/`val_target` take priority.  Shuffling stays at sample level
+(`Flux.DataLoader(...; shuffle=true)` after preprocessing), so a batch can mix samples
+of different events; this is valid because every sample is a self-contained window.
 
 ## ConvSurgeModel (`ConvSurgeModel.jl`)
 
@@ -407,6 +438,14 @@ split and dispatches to the relevant helper: `_plot_station_series`
 `_write_station_stats`, `_write_station_series`, and — for tide models —
 `_plot_station_tidal_analysis`.  A `summary.toml` with per-split RMSE is written
 when `write_summary` is set.
+
+A split that holds events is written event by event: `_output_units` turns the split
+into one `(label, input, target)` unit per event (a continuous split is one unit
+labelled with the entry name, so its file names are unchanged), and the same helpers run
+once per unit with the label `<name>_<event_id>`.  The helpers themselves are unchanged
+and never see more than one continuous series.  The summary RMSE is pooled over all
+values of all events, with one RMSE per event added (see
+[Outputs for event splits](output_settings.md#outputs-for-event-splits)).
 
 The shared plotting skeleton `_plot_station_series` (in `src/plot_utils.jl`)
 aligns target to prediction times (handles lag trimming via `select_timespan`),

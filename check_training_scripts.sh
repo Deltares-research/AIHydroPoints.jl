@@ -120,11 +120,17 @@ run_group \
     "train ConvInteractionModel:::bin/train examples/ConvInteractionModel.toml --overwrite" \
     "train ProductInteractionModel:::bin/train examples/ProductInteractionModel.toml --overwrite" \
     "train BiLinearSurgeInteractionModel:::bin/train examples/BiLinearSurgeInteractionModel.toml --overwrite" \
-    "train DenseSurgeInteractionModel:::bin/train examples/DenseSurgeInteractionModel.toml --overwrite"
+    "train DenseSurgeInteractionModel:::bin/train examples/DenseSurgeInteractionModel.toml --overwrite" \
+    "train LinearSurgeModel events:::bin/train examples/LinearSurgeModel_events.toml --overwrite" \
+    "train ProductTideModel events:::bin/train examples/ProductTideModel_events.toml --overwrite"
 
 run_group \
     "predict ConvSurgeModel:::bin/predict examples/predict_ConvSurgeModel.toml" \
     "predict LinearSurgeModel:::bin/predict examples/predict_LinearSurgeModel.toml"
+
+# Needs the "train LinearSurgeModel events" model above, so it runs after it.
+run_group \
+    "predict LinearSurgeModel events:::bin/predict examples/predict_LinearSurgeModel_events.toml"
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Summary

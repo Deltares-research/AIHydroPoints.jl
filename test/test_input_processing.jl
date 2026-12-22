@@ -138,3 +138,23 @@ end
     s = ip_make_all_settings()
     @test_throws ErrorException validate_and_augment_settings!(s, ts_in, Dict{String,TimeSeries}())
 end
+
+# ── Events ────────────────────────────────────────────────────────────────────
+
+@testset "validate_and_augment_settings! with events" begin
+    ev_in  = [Dict{String,TimeSeries}("stress_x" => ip_make_ts(3, n, "stress_x")) for n in (50, 30)]
+    ev_out = [Dict{String,TimeSeries}("surge"    => ip_make_ts(2, n, "surge"))    for n in (50, 30)]
+
+    # same result as the single-series method applied to the first event
+    s_events = ip_make_all_settings()
+    validate_and_augment_settings!(s_events, ev_in, ev_out)
+    s_single = ip_make_all_settings()
+    validate_and_augment_settings!(s_single, ev_in[1], ev_out[1])
+    @test s_events == s_single
+    @test s_events["model_settings"]["nlocations_input"]  == 3
+    @test s_events["model_settings"]["nlocations_output"] == 2
+
+    # errors: mismatched event counts, no events
+    @test_throws ErrorException validate_and_augment_settings!(ip_make_all_settings(), ev_in, ev_out[1:1])
+    @test_throws ErrorException validate_and_augment_settings!(ip_make_all_settings(), ev_in, typeof(ev_out[1])[])
+end
